@@ -10,6 +10,11 @@ const QUEUE = /^queue-(.+)\.md$/
 // title. Anchoring to the line start skips a successor's "Successor to ...
 // (closed ..., a record only)" and any row or note that mentions both words.
 const CLOSED = /^Closed\b[^\n]*\brecord only\b/im
+// How much of a queue file `openQueues` reads first to find that line, and
+// the size from which it does: an open queue is short (SKILL.md keeps it under
+// about 500 lines), so a smaller file is read once, whole.
+const HEAD = 2048
+const HEAD_FROM = 32_768
 // A queue that runs after another has a line starting "Waits for
 // `queue-<name>.md`" under its title (markup such as `**` or `> ` allowed). It
 // isn't active while that queue is open.
@@ -171,9 +176,14 @@ export async function openQueues($: EngineInterface) {
   for (const entry of entries) {
     const m = entry.kind === 'file' ? QUEUE.exec(entry.name) : null
     if (!m) continue
+    const path = `${dir}/${entry.name}`
     let text: string
     try {
-      text = await $.fs.read(`${dir}/${entry.name}`)
+      // A closed queue can be a long record, read on every git Bash command
+      // (guard.ts): its closed line sits under the title, so test the head
+      // first. One lower down is still caught by the whole read below.
+      if (entry.size > HEAD_FROM && CLOSED.test(await $.fs.read(path, { length: HEAD }))) continue
+      text = await $.fs.read(path)
     } catch {
       continue
     }

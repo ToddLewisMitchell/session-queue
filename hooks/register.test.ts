@@ -1,14 +1,20 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-// Each hook here stands for the engine: a fake queues/ folder, and a record
-// of every status line the plugin sets (now only cleared: the settings are in
-// the footer).
+// Each hook here stands for the engine: a fake queues/ folder, a record of
+// every read (`reads`), and a record of every status line the plugin sets (now
+// only cleared: the settings are in the footer).
+let reads: { name: string; length?: number }[] = []
 function fakeQueues(on: any, files: Record<string, string>) {
   const shown: (string | undefined)[] = []
+  reads = []
   on('fs.list', () => ({
-    value: Object.keys(files).map(name => ({ name, kind: 'file', size: 1, mtimeMs: 0, isLink: false })),
+    value: Object.keys(files).map(name => ({ name, kind: 'file', size: files[name]!.length, mtimeMs: 0, isLink: false })),
   }))
-  on('fs.read', (_: unknown, e: { path: string }) => ({ value: files[e.path.split('/').pop() ?? ''] }))
+  on('fs.read', (_: unknown, e: { path: string; length?: number }) => {
+    const name = e.path.split('/').pop() ?? ''
+    reads.push({ name, length: e.length })
+    return { value: files[name]?.slice(0, e.length) }
+  })
   on('ui.status', (_: unknown, e: { text?: string }) => (shown.push(e.text), { value: undefined }))
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
   recordFooter(on)
@@ -293,8 +299,8 @@ test('the conversation after a clear carries the context', async ($, on) => {
   // context blocks carry the files, once.
   expect(context).toEqual([undefined])
   const first = await $.prompt.context({ blocks: [] })
-  expect(first.blocks.map((b: { name: string }) => b.name)).toEqual(['sessionQueue'])
-  expect(first.blocks[0]?.text).toContain('PAUSED TOPIC')
+  expect(first.blocks.map((b: { name: string }) => b.name)).toEqual(['sessionQueueSkill', 'sessionQueue'])
+  expect(first.blocks[1]?.text).toContain('PAUSED TOPIC')
   expect((await $.prompt.context({ blocks: [] })).blocks).toEqual([])
 })
 
@@ -340,7 +346,7 @@ test('a topic path outside the queue folder is not read', async ($, on) => {
   expect(text).not.toContain('SECRET')
 })
 
-test('no open queue attaches only the skill name; other prompts get nothing', async ($, on) => {
+test('no open queue and no readable SKILL.md attaches only the skill name; other prompts get nothing', async ($, on) => {
   const { clock, context } = fakeSession(on, { 'queue-demo.md': 'Closed 2026-11-10, a record only.\n' }, { messages: 0 })
   await typed($, 'next-session')
   await typed($, 'hello')
@@ -349,6 +355,86 @@ test('no open queue attaches only the skill name; other prompts get nothing', as
   expect(context[0]?.join('\n')).toContain('`session-queue:session-queue`')
   expect(context[0]?.join('\n')).not.toContain('<file')
   expect(context[1]).toBeUndefined()
+})
+
+const SKILL_MD = '---\nname: session-queue\ndescription: x\n---\n\n# Session queue\n\nSKILL BODY\n'
+
+test('next-session attaches the skill text, without its frontmatter', async ($, on) => {
+  const queue = TABLE(['| 1 | Next | `d/next.md` | TODO | opus |'])
+  const { clock, context } = fakeSession(on, { 'queue-demo.md': queue, 'next.md': 'NEXT TOPIC', 'SKILL.md': SKILL_MD }, { messages: 0 })
+  await typed($, 'next-session')
+  await clock.settle()
+  expect(context[0]).toHaveLength(2)
+  const [first, second] = context[0] ?? []
+  expect(first).toContain("don't load `session-queue:session-queue` with the Skill tool")
+  expect(first).toContain('/skills/session-queue/SKILL.md">\n# Session queue\n\nSKILL BODY\n</file>')
+  expect(first).not.toContain('name: session-queue')
+  expect(second).toContain('NEXT TOPIC')
+})
+
+test('a SKILL.md saved with a byte-order mark still loses its frontmatter', async ($, on) => {
+  const { clock, context } = fakeSession(on, { 'queue-demo.md': 'Closed 2026-11-10, a record only.\n', 'SKILL.md': '\uFEFF' + SKILL_MD }, { messages: 0 })
+  await typed($, 'next-session')
+  await clock.settle()
+  expect(context[0]?.[0]).toContain('SKILL.md">\n# Session queue')
+  expect(context[0]?.[0]).not.toContain('name: session-queue')
+})
+
+test('no open queue with a readable SKILL.md attaches the skill text alone', async ($, on) => {
+  const { clock, context } = fakeSession(on, { 'queue-demo.md': 'Closed 2026-11-10, a record only.\n', 'SKILL.md': SKILL_MD }, { messages: 0 })
+  await typed($, 'next-session')
+  await clock.settle()
+  expect(context[0]).toHaveLength(1)
+  expect(context[0]?.[0]).toContain('SKILL BODY')
+})
+
+test('next-session in a used conversation attaches only the skill name', async ($, on) => {
+  const queue = '**Clear.** off\n\n' + TABLE(['| 1 | Next | `d/next.md` | TODO | opus |'])
+  const { clock, calls, context } = fakeSession(on, { 'queue-demo.md': queue, 'next.md': 'NEXT TOPIC', 'SKILL.md': SKILL_MD })
+  await typed($, 'next-session')
+  await typed($, 'next-session')
+  await clock.settle()
+  expect(calls).toEqual(['next-session', 'next-session'])
+  for (const c of context) {
+    expect(c?.[0]).toContain('load it with the Skill tool')
+    expect(c?.join('\n')).not.toContain('SKILL BODY')
+    expect(c?.[1]).toContain('NEXT TOPIC')
+  }
+})
+
+test('the skill text is left out when everything together is too long', async ($, on) => {
+  const queue = TABLE(['| 1 | Next | `d/next.md` | TODO | opus |'])
+  const skill = SKILL_MD + 'y'.repeat(85_000)
+  const { clock, context } = fakeSession(on, { 'queue-demo.md': queue, 'next.md': 'z'.repeat(85_000), 'SKILL.md': skill }, { messages: 0 })
+  await $.prompt.submit({ text: 'next-session', wait: false, origin: { kind: 'composer' }, context: ['w'.repeat(30_000)] })
+  await clock.settle()
+  const c = context[0] ?? []
+  expect(c[1]).toContain('load it with the Skill tool')
+  expect(c.join('\n')).not.toContain('SKILL BODY')
+})
+
+test('a closed queue past the head is skipped on its head alone', async ($, on) => {
+  const big = 'Closed 2026-11-10, a record only.\n' + 'x'.repeat(40_000)
+  const open = TABLE(['| 1 | Next | `d/next.md` | TODO | opus |'])
+  const { clock, context } = fakeSession(on, { 'queue-old.md': big, 'queue-demo.md': open, 'next.md': 'NEXT TOPIC' }, { messages: 0 })
+  await typed($, 'next-session')
+  await clock.settle()
+  expect(context[0]?.join('\n') ?? '').toContain('NEXT TOPIC')
+  expect(context[0]?.join('\n') ?? '').not.toContain('queue-old.md')
+  // Read only by its head, however often the queues are read.
+  const old = reads.filter(r => r.name === 'queue-old.md')
+  expect(old.length).toBeGreaterThan(0)
+  expect(old.every(r => r.length === 2048)).toBe(true)
+})
+
+test('a closed line below the head still closes the queue', async ($, on) => {
+  const big = '# Old\n\n' + 'x'.repeat(40_000) + '\nClosed 2026-11-10, a record only.\n'
+  const open = TABLE(['| 1 | Next | `d/next.md` | TODO | opus |'])
+  const { clock, context } = fakeSession(on, { 'queue-old.md': big, 'queue-demo.md': open, 'next.md': 'NEXT TOPIC' }, { messages: 0 })
+  await typed($, 'next-session')
+  await clock.settle()
+  expect(context[0]?.join('\n') ?? '').toContain('NEXT TOPIC')
+  expect(context[0]?.join('\n') ?? '').not.toContain('queue-old.md')
 })
 
 test('a queue file with Windows line endings still finds its topic file', async ($, on) => {

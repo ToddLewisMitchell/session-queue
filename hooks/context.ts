@@ -32,20 +32,52 @@ async function topicBlock($: EngineInterface, q: Queue) {
 
 // `next-session` is a keyword of the session-queue skill, not a skill of its
 // own: without this, the model's first try is Skill("next-session"), which
-// fails with "Unknown skill".
+// fails with "Unknown skill". Used when the skill's file can't be read.
 const SKILL =
   'This `next-session` is the session-queue skill\'s: load it with the Skill tool as ' +
   '`session-queue:session-queue` (there is no `next-session` skill).'
+
+// The skill's own text, attached so the session needn't spend a model round
+// trip on the Skill tool before it starts. Its paths (`references/...`,
+// `templates/...`) are relative to its folder, which the note names.
+async function skillBlock($: EngineInterface) {
+  const dir = `${$.plugin.root}/skills/session-queue`
+  const raw = await $.fs.read(`${dir}/SKILL.md`)
+  if (typeof raw !== 'string' || raw.trim() === '') return undefined
+  const body = raw.replace(/^\uFEFF/, '').replace(/^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n)+/, '')
+  const note =
+    'This `next-session` is the session-queue skill\'s (there is no `next-session` skill). session-queue ' +
+    "attached its SKILL.md below, as the Skill tool would load it: follow it now, and don't load " +
+    '`session-queue:session-queue` with the Skill tool for this session. Its relative paths ' +
+    `(\`references/...\`, \`templates/...\`) are in ${dir}.`
+  const text = `${note}\n\n${block(`${dir}/SKILL.md`, body)}`
+  return text.length <= LIMIT ? text : undefined
+}
 
 const NOTE =
   "Don't read them again to start; re-read one only to check it for changes (as when claiming the row) or " +
   'before editing it. If the row to run is another one, read its topic file yourself.'
 
-// The text to attach for `next-session [named]`: which skill runs it, then
-// the open queue files (none when no queue is open, or the named one isn't).
-export async function queueContext($: EngineInterface, named: string | undefined) {
+// The engine reads only a head and a path once all of a prompt's context
+// passes 200,000 characters together: keep under that, with room to spare.
+const TOTAL = 190_000
+
+// The blocks to attach for `next-session [named]`, each read by the model as
+// a block of its own (each under its own 100,000-character limit): the skill,
+// then the open queue files (none when no queue is open, or the named one
+// isn't). The skill's text comes only with `withSkill` (a fresh conversation,
+// where it can't be loaded yet) and while everything, with the `used`
+// characters already attached, fits under TOTAL; else only which skill to load.
+export async function queueContext(
+  $: EngineInterface,
+  named: string | undefined,
+  { withSkill, used }: { withSkill: boolean; used: number },
+) {
   const files = await attachedFiles($, named).catch(() => undefined)
-  return files === undefined ? SKILL : `${SKILL}\n\n${files}`
+  const text = withSkill ? await skillBlock($).catch(() => undefined) : undefined
+  const fits = text !== undefined && used + text.length + (files?.length ?? 0) <= TOTAL
+  const skill = fits ? text : SKILL
+  return files === undefined ? [skill] : [skill, files]
 }
 
 async function attachedFiles($: EngineInterface, named: string | undefined) {

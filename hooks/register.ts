@@ -128,8 +128,8 @@ export const register: Register = on => {
   pane(on)
   display(on)
 
-  // The first message after the clear carries the queue files as a context
-  // block of their own.
+  // The first message after the clear carries the skill and the queue files
+  // as context blocks of their own.
   on('prompt.context', async ($, e, next) => {
     const done = await next(e)
     const pending = cleared
@@ -137,8 +137,11 @@ export const register: Register = on => {
     if (!pending || (await $.clock.now()) - pending.at > CLEARED_FOR_MS) return done
     // The fresh conversation runs a queue session: auto-advance's baseline.
     await noteNextSession($).catch(() => undefined)
-    const text = await queueContext($, pending.named).catch(() => undefined)
-    return text === undefined ? done : { ...done, blocks: [...done.blocks, { name: 'sessionQueue', text }] }
+    const used = done.blocks.reduce((n, b) => n + b.text.length, 0)
+    const texts = await queueContext($, pending.named, { withSkill: true, used }).catch(() => undefined)
+    if (texts === undefined) return done
+    const names = ['sessionQueueSkill', 'sessionQueue']
+    return { ...done, blocks: [...done.blocks, ...texts.map((text, i) => ({ name: names[i]!, text }))] }
   })
 
   // The dropped `next-session` coming back to the box, emptied once, on a
@@ -233,7 +236,12 @@ export const register: Register = on => {
     if (e.origin.kind === 'plugin' && e.origin.name === 'session-queue') return next(e)
     // Any other origin gets the queue files attached too: another plugin's or
     // the SDK's `next-session`.
-    const context = await queueContext($, m[1]).catch(() => undefined)
-    return next(context === undefined ? e : { ...e, context: [...(e.context ?? []), context] })
+    // The skill's text only in an empty conversation: in a used one it may
+    // already be loaded, and each `next-session` would attach another copy.
+    const last = await $.session.messages({ last: 1 }).catch(() => undefined)
+    const withSkill = last !== undefined && !('deny' in last) && last.length === 0
+    const used = (e.context ?? []).reduce((n, c) => n + c.length, 0)
+    const context = await queueContext($, m[1], { withSkill, used }).catch(() => undefined)
+    return next(context === undefined ? e : { ...e, context: [...(e.context ?? []), ...context] })
   })
 }
