@@ -19,6 +19,33 @@ const HEAD_FROM = 32_768
 // `queue-<name>.md`" under its title (markup such as `**` or `> ` allowed). It
 // isn't active while that queue is open.
 const WAITS = /^[>*_\s]*Waits for[*_]*\s+`?queue-([^`\s]+?)\.md\b/im
+// A queue set aside while the user works in another has a line starting
+// "Paused <date>: <why>." under its title (`/queue-pause`, or the skill's offer
+// on switching queues). The capital P, and a date or a colon after it, keep a
+// note such as "Paused rows resume ..." from counting. It isn't active while
+// another open queue is neither paused nor waiting (`activeQueues`).
+const PAUSED_BODY = String.raw`^[>*_ \t]*Paused[*_]*(?:[ \t]+(\d{4}-\d{2}-\d{2})[*_]*[ \t]*(?:[:.][ \t]*([^\r\n]*?))?|[ \t]*:[ \t]*([^\r\n]*?))[ \t]*\r?$`
+const PAUSED_LINE = new RegExp(PAUSED_BODY, 'm')
+
+// Only the lines under the title count: up to the first settings line, `##`
+// heading, or table row, so a note lower down isn't taken for one.
+export const pausedHead = (text: string) => text.slice(0, /^(?:\*\*[\w-]+\.\*\*|## |\|)/m.exec(text)?.index ?? text.length)
+
+// The Paused line's date and reason, as `/queue` shows them, or undefined.
+export function pausedOf(text: string): { date: string | undefined; why: string } | undefined {
+  const m = PAUSED_LINE.exec(pausedHead(text))
+  if (!m) return undefined
+  const why = (m[2] ?? m[3] ?? '').replace(/^[*_]+\s*/, '').replace(/[*_]+$/, '').replace(/\.$/, '').trim()
+  return { date: m[1], why }
+}
+
+// The queue text without its Paused line (and one blank line after it), for
+// `/queue-resume`; unchanged when it has none.
+const PAUSED_BLOCK = new RegExp(`${PAUSED_BODY}(?:\n[ \t]*\r?(?=\n))?\n?`, 'm')
+export function withoutPaused(text: string) {
+  const head = pausedHead(text)
+  return head.replace(PAUSED_BLOCK, '') + text.slice(head.length)
+}
 
 // A settings line's value: the first word after `**<Name>.**`, lowercased.
 export function settingValue(text: string, name: string): string | undefined {
@@ -89,6 +116,8 @@ export type Queue = {
   autoAdvance: number | undefined
   // The queue this one waits for (its name), when it has a Waits line.
   waitsFor: string | undefined
+  // Its Paused line's date and reason, when it has one.
+  paused: { date: string | undefined; why: string } | undefined
 }
 
 const PARALLELS: readonly string[] = ['off', 'auto']
@@ -116,12 +145,19 @@ async function listed($: EngineInterface, dir: string) {
 // The innermost folder named `queues` that `dir` is, or is inside.
 const enclosingQueues = (dir: string) => /^(.*[\\/]queues)(?:[\\/]|$)/.exec(dir)?.[1]
 
+// The engine's working-copy lookup, as far as this file uses it. It came
+// after 2.1.328, whose type file may still be the one on disk (the engine
+// rewrites it only when it loads the mod), so it's declared here; on an engine
+// without it the call throws, and git answers instead.
+export type VcsDetect = (o: { path: string }) => Promise<{ root: string; mainRoot?: string | null } | null | undefined>
+type WithVcs = EngineInterface & { vcs: { detect: VcsDetect } }
+
 // The main checkout's root, from the engine's working-copy lookup, else git.
 async function mainCheckout($: EngineInterface, root: string | undefined) {
   if (root) {
-    let copy: Awaited<ReturnType<typeof $.vcs.detect>> | undefined
+    let copy: Awaited<ReturnType<VcsDetect>> | undefined
     try {
-      copy = await $.vcs.detect({ path: root })
+      copy = await ($ as WithVcs).vcs.detect({ path: root })
     } catch {}
     if (copy) return copy.mainRoot ?? copy.root
   }
@@ -165,6 +201,7 @@ export function parseQueue(name: string, dir: string, text: string): Queue {
     notify: settingValue(text, 'Notify') === 'on',
     autoAdvance: advancePercent(text),
     waitsFor: WAITS.exec(text)?.[1],
+    paused: pausedOf(text),
   }
 }
 
@@ -211,8 +248,23 @@ export function isWaiting(q: Queue, queues: Queue[]) {
   return waitedFor(q, queues) !== undefined
 }
 
-// The active queues: the open ones not waiting for another open queue.
-export const activeQueues = (queues: Queue[]) => queues.filter(q => !isWaiting(q, queues))
+// The queues that can run now: the open ones not waiting for another open
+// queue, paused or not (`/queue-pause` chooses among the unpaused ones).
+export const runnableQueues = (queues: Queue[]) => queues.filter(q => !isWaiting(q, queues))
+
+// Whether a session runs in `q` (an IN PROGRESS row).
+export const isRunning = (q: Queue) => rows(q.text).some(r => /^IN PROGRESS\b/i.test(r.status))
+
+// The active queues: the runnable ones not paused, or, when every runnable one
+// is paused, all of them (a queue pauses only for another, so with none left
+// to work in, the paused ones are what's there). A paused queue with a session
+// running in it (`parallel-session`, or a resume the session missed) still
+// counts, so the commit guard, the footer, and the pane keep its settings.
+export function activeQueues(queues: Queue[]) {
+  const runnable = runnableQueues(queues)
+  const unpaused = runnable.filter(q => q.paused === undefined || isRunning(q))
+  return unpaused.length > 0 ? unpaused : runnable
+}
 
 // The queues `next-session [named]` or a command's queue argument means: the
 // named open one, matched without regard to case, or every active queue.

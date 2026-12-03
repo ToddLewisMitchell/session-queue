@@ -11,11 +11,15 @@ import {
   nextRow,
   waitedFor,
   openQueues,
+  pausedHead,
+  pausedOf,
   pickQueues,
   readSetting,
   RENAMED,
   insideQueueFolder,
   rows,
+  runnableQueues,
+  withoutPaused,
   type Queue,
 } from './queues'
 
@@ -29,8 +33,13 @@ import {
 // - `/queue-remove <id> [name]`: deletes one row from the session table
 //   (`removeRow`) and its topic file, unless another row in the queue folder
 //   names that file (`deleteTopic`). The name may come first.
+// - `/queue-pause [name]` and `/queue-resume [name]`: add or take out
+//   the queue's Paused line, which sets it aside while another queue is
+//   worked in (a paused queue isn't active while another one is).
 // The queue name is needed only with two active queues (a queue waiting for
-// another isn't active); it and the value may come in either order, in any case.
+// another, or paused, isn't active); it and the value may come in either
+// order, in any case. Unnamed with two to four, where the user typed the
+// command, a dialog lists them to pick from (`oneQueue`).
 
 export type Setting = {
   command: string
@@ -209,23 +218,94 @@ function alsoSet(s: Setting, names: readonly string[]) {
   return parts.length > 1 ? `${parts.slice(0, -1).join(', ')}, and ${parts.at(-1)}` : (parts[0] ?? '')
 }
 
-// The one queue a command acts on, or the reason there isn't one.
-function oneQueue(queues: Queue[], named: string | undefined): Queue | string {
-  const picked = pickQueues(queues, named)
+// The reason for a Paused line, from the queue's first PAUSED row
+// (`PAUSED <date> (<why>; <where the partial work is>)`): `<why> (row <id>)`,
+// or empty when no row is paused.
+export function pausedWhy(text: string) {
+  const row = rows(text).find(r => /^PAUSED\b/i.test(r.status))
+  if (!row) return ''
+  // Up to the first `;`, else the closing parenthesis (one inside is kept).
+  const why = /\((.*?)(?:;|\)\s*$)/.exec(row.status)?.[1]?.trim().replace(/[.\s]+$/, '')
+  return why ? `${why} (row ${row.id})` : `row ${row.id} paused`
+}
+
+// A Paused line's date and reason, as a reply shows them.
+const pausedText = (p: NonNullable<Queue['paused']>) => [p.date, p.why].filter(Boolean).join(': ') || 'no reason given'
+
+// The queue text with a Paused line put under its title (the first `# `
+// heading), else at the top, with a blank line after it.
+export function addPaused(text: string, line: string) {
+  const nl = text.includes('\r\n') ? '\r\n' : '\n'
+  const title = /^# [^\r\n]*(?:\r?\n)?/m.exec(text)
+  // Only a title above the settings, headings, and table, where pausedOf reads.
+  if (!title || title.index >= pausedHead(text).length) return `${line}${nl}${nl}${text}`
+  const at = title.index + title[0].length
+  const head = text.slice(0, at)
+  // Under the title's blank line, keeping one blank line on each side.
+  const rest = text.slice(at).replace(/^(?:[ \t]*\r?\n)+/, '')
+  return `${head}${head.endsWith('\n') ? '' : nl}${nl}${line}${nl}${nl}${rest}`
+}
+
+// How a command asks which queue it means, when it can: the engine's dialog
+// (`$.ui.ask`, wrapped where the command runs), where the command came from,
+// and the dialog's question. `what`, what the queues it chooses among are, for
+// the text reply (`active` unless given).
+type Ask = {
+  dialog: (question: string, options: { options: readonly string[]; header: string }) => Promise<string>
+  // Optional: an engine before the field leaves it out.
+  origin: { kind: string } | undefined
+  question: string
+  what?: string
+}
+
+// The most queues the dialog lists (the engine's AskUserQuestion takes 2-4).
+const ASK_MAX = 4
+
+// The one queue a command acts on, or the reason there isn't one. `pool`, the
+// queues an unnamed command chooses among (the active ones unless given).
+// With two to four in it and `ask` given, the user picks one in a dialog where
+// they typed the command (terminal or phone); a dismissed dialog, a run with
+// no one to ask (`-p`), or an engine without the dialog gets the list as text.
+// A name typed under the dialog's Other is matched as a named command's is.
+export async function oneQueue(queues: Queue[], named: string | undefined, ask?: Ask, pool?: Queue[]): Promise<Queue | string> {
+  const picked = named === undefined && pool ? pool : pickQueues(queues, named)
   if (picked.length === 1) return picked[0]!
   if (queues.length === 0) return 'No open queue (queues/queue-<name>.md).'
   if (named !== undefined && picked.length > 1) return `More than one queue is named ${named}: ${picked.map(q => q.name).join(', ')}.`
   if (named !== undefined) return `No open queue named ${named}. Open: ${queues.map(q => q.name).join(', ')}.`
-  return `Two or more queues are active; name one: ${picked.map(q => q.name).join(', ')}.`
+  const names = picked.map(q => q.name)
+  const reply = `Two or more queues are ${ask?.what ?? 'active'}; name one: ${names.join(', ')}.`
+  const typed = ask !== undefined && ['composer', 'bridge'].includes(ask.origin?.kind ?? '')
+  if (!typed || picked.length < 2 || picked.length > ASK_MAX) return reply
+  let answer: string
+  try {
+    // An engine without the dialog throws here too.
+    answer = (await ask.dialog(ask.question, { options: names, header: 'Queue' })).trim()
+  } catch {
+    return reply
+  }
+  const chosen = picked.find(q => q.name === answer)
+  if (chosen) return chosen
+  if (answer === '') return reply
+  // A name typed under Other: only the queues offered (the pool) count.
+  const typedPick = pickQueues(picked, answer)
+  if (typedPick.length === 1) return typedPick[0]!
+  if (typedPick.length === 0 && pickQueues(queues, answer).length > 0) return `Queue ${answer} isn't one to pick here. ${reply}`
+  return oneQueue(queues, answer)
 }
 
 // The `/queue` view of one queue; `waitsFor`, the open queue it waits for.
-export function view(q: Queue, waitsFor?: Queue) {
+// `aside`: the queue isn't active (paused), so a bare next-session doesn't run it.
+export function view(q: Queue, waitsFor?: Queue, aside = false) {
   const open = rows(q.text).filter(isOpen)
   const next = nextRow(q.text)
   const lines = [`Queue ${q.name} · ${summary(settingsOf(q))}`]
+  if (q.paused)
+    lines.push(
+      `Paused${q.paused.date ? ` ${q.paused.date}` : ''}${q.paused.why ? `: ${q.paused.why}` : ''}; next-session ${q.name} or /queue-resume ${q.name} resumes it`,
+    )
   if (waitsFor) lines.push(`Waits for queue ${waitsFor.name}: next-session runs it once that queue closes`)
-  else lines.push(next ? `next-session runs ${next.id} (${next.session}) on ${next.model || 'the current model'}` : 'next-session: no runnable row')
+  else lines.push(next ? `next-session${aside ? ` ${q.name}` : ''} runs ${next.id} (${next.session}) on ${next.model || 'the current model'}` : 'next-session: no runnable row')
   if (open.length === 0) lines.push('No open rows.')
   else for (const r of open) lines.push(`  ${r.id}  ${r.session}: ${r.status}`)
   return lines.join('\n')
@@ -354,11 +434,39 @@ async function deleteTopic($: EngineInterface, q: Queue, topic: string | undefin
   return failed
 }
 
+// Resumes the queue `next-session <named>` runs: its Paused line taken out,
+// so the queue stays active through the session's end, when auto-advance and
+// the commit that records the hash read the active queues (a paused queue
+// counts only while a row is IN PROGRESS). Never throws.
+export async function resumeNamed($: EngineInterface, named: string) {
+  try {
+    const picked = pickQueues(await openQueues($), named)
+    const q = picked.length === 1 ? picked[0]! : undefined
+    if (!q?.paused) return
+    const path = `${q.dir}/queue-${q.name}.md`
+    const current = await $.fs.read(path)
+    if (!pausedOf(current)) return
+    await $.fs.write(path, withoutPaused(current))
+    await refresh($, { quiet: true }).catch(() => undefined)
+    $.ui.toast(`session-queue: queue ${q.name} resumed.`)
+  } catch {}
+}
+
 // Declares the commands; called from register.ts's own `session.start` hook
 // (the engine takes one unmatched hook per event).
 export async function registerCommands($: EngineInterface) {
   await $.command
     .register({ name: 'queue', description: 'Show the open queue: its rows, what next-session runs, and its settings', argumentHint: '[queue]' })
+    .catch(() => undefined)
+  await $.command
+    .register({
+      name: 'queue-pause',
+      description: 'Set a queue aside while you work in another: unnamed commands and next-session stop going to it until it resumes',
+      argumentHint: '[queue]',
+    })
+    .catch(() => undefined)
+  await $.command
+    .register({ name: 'queue-resume', description: "Take a paused queue back, so it's active again", argumentHint: '[queue]' })
     .catch(() => undefined)
   await $.command
     .register({
@@ -388,10 +496,10 @@ export function commands(on: On) {
     const active = activeQueues(queues)
     const picked = named === undefined ? [...active, ...queues.filter(q => !active.includes(q))] : pickQueues(queues, named)
     if (picked.length === 0) {
-      const r = oneQueue(queues, named)
+      const r = await oneQueue(queues, named)
       return { text: typeof r === 'string' ? r : view(r) }
     }
-    return { text: picked.map(q => view(q, active.includes(q) ? undefined : waitedFor(q, queues))).join('\n\n') }
+    return { text: picked.map(q => view(q, active.includes(q) ? undefined : waitedFor(q, queues), !active.includes(q))).join('\n\n') }
   })
 
   on('command.run', { command: 'queue-remove' }, async ($, e) => {
@@ -401,7 +509,7 @@ export function commands(on: On) {
     // `<id> <queue>`, or `<queue> <id>` when only the first word names a queue.
     if (words.length === 2 && pickQueues(queues, words[0]).length === 1 && pickQueues(queues, words[1]).length === 0) words.reverse()
     const [id, named] = words as [string, string | undefined]
-    const q = oneQueue(queues, named)
+    const q = await oneQueue(queues, named, { dialog: (text, o) => $.ui.ask(text, o), origin: e.origin, question: `Which queue's row ${id} should /queue-remove delete?` })
     if (typeof q === 'string') return { text: q }
     const path = `${q.dir}/queue-${q.name}.md`
     // Re-read just before writing, so an edit since openQueues isn't lost.
@@ -445,6 +553,85 @@ export function commands(on: On) {
     return { text: lines.join(' ') }
   })
 
+  on('command.run', { command: 'queue-pause' }, async ($, e) => {
+    // A queue's name only: a typed reason could start with another queue's
+    // name and pause that one. The reason comes from the queue's PAUSED row.
+    const words = e.args.trim().split(/\s+/).filter(Boolean)
+    if (words.length > 1) return { text: 'Usage: /queue-pause [queue]' }
+    const named = words[0]
+    const queues = await openQueues($)
+    const pool = runnableQueues(queues).filter(q => q.paused === undefined)
+    if (named === undefined && queues.length > 0 && pool.length === 0)
+      return { text: `No queue to pause: ${list(queues.map(q => q.name))} ${queues.length > 1 ? 'are' : 'is'} paused or waiting already.` }
+    const q = await oneQueue(queues, named, { dialog: (text, o) => $.ui.ask(text, o), origin: e.origin, question: 'Which queue should /queue-pause set aside?' }, pool)
+    if (typeof q === 'string') return { text: q }
+    if (q.paused) return { text: `Queue ${q.name} is paused already (${pausedText(q.paused)}).` }
+    const path = `${q.dir}/queue-${q.name}.md`
+    let text: string
+    let why = ''
+    try {
+      // Read again, since a dialog may have been open a while.
+      const current = await $.fs.read(path)
+      const running = rows(current).find(r => /^IN PROGRESS\b/i.test(r.status))
+      if (running)
+        return {
+          text: `Queue ${q.name} has row ${running.id} (${running.session}) in progress, so it wasn't paused. Pause it once that session stops (/queue-pause ${q.name}).`,
+        }
+      if (pausedOf(current)) return { text: `Queue ${q.name} is paused already.` }
+      why = pausedWhy(current)
+      text = addPaused(current, `Paused ${today(await $.clock.now())}${why ? `: ${why}` : ''}.`)
+      await $.fs.write(path, text)
+    } catch {
+      return { text: `Couldn't update ${path}; nothing was changed.` }
+    }
+    await refresh($, { quiet: true }).catch(() => undefined)
+    // Read again for the reply: another conversation may have changed a queue
+    // while the dialog was open.
+    const after = await openQueues($).catch(() => queues.map(o => (o === q ? { ...o, paused: { date: undefined, why } } : o)))
+    const waits = waitedFor(q, after)
+    if (waits && isWaiting(q, after))
+      return { text: `Queue ${q.name} paused. It waits for queue ${waits.name} anyway, so unnamed commands didn't reach it before either. /queue-resume ${q.name} resumes it.` }
+    // Still active with its line: every queue is paused, so all count again.
+    const active = activeQueues(after)
+    const others = active.filter(o => o.name !== q.name)
+    const where =
+      others.length === 0
+        ? 'No other queue is active, so unnamed commands still reach it.'
+        : active.some(o => o.name === q.name)
+          ? 'Every queue is paused now, so unnamed commands ask which.'
+          : others.length === 1
+          ? `Unnamed commands and next-session now go to queue ${others[0]!.name}.`
+          : `Queues ${list(others.map(o => o.name))} are still active, so unnamed commands ask which.`
+    return { text: `Queue ${q.name} paused. ${where} next-session ${q.name} or /queue-resume ${q.name} resumes it.` }
+  })
+
+  on('command.run', { command: 'queue-resume' }, async ($, e) => {
+    const words = e.args.trim().split(/\s+/).filter(Boolean)
+    if (words.length > 1) return { text: 'Usage: /queue-resume [queue]' }
+    const queues = await openQueues($)
+    const pool = queues.filter(q => q.paused !== undefined)
+    if (words.length === 0 && queues.length > 0 && pool.length === 0) return { text: 'No queue is paused.' }
+    const q = await oneQueue(queues, words[0], { dialog: (text, o) => $.ui.ask(text, o), origin: e.origin, question: 'Which queue should /queue-resume resume?', what: 'paused' }, pool)
+    if (typeof q === 'string') return { text: q }
+    if (!q.paused) return { text: `Queue ${q.name} isn't paused.` }
+    const path = `${q.dir}/queue-${q.name}.md`
+    try {
+      const current = await $.fs.read(path)
+      if (!pausedOf(current)) return { text: `Queue ${q.name} isn't paused.` }
+      await $.fs.write(path, withoutPaused(current))
+    } catch {
+      return { text: `Couldn't update ${path}; nothing was changed.` }
+    }
+    await refresh($, { quiet: true }).catch(() => undefined)
+    const after = await openQueues($).catch(() => queues.map(o => (o === q ? { ...o, paused: undefined } : o)))
+    const active = activeQueues(after)
+    const both =
+      active.length > 1
+        ? ` Queues ${list(active.map(o => o.name))} are ${active.length > 2 ? 'all' : 'both'} active now, so unnamed commands ask which; /queue-pause <queue> sets one aside.`
+        : ''
+    return { text: `Queue ${q.name} resumed.${both}` }
+  })
+
   for (const s of SETTINGS) {
     on('command.run', { command: s.command }, async ($, e) => {
       const usage = `Usage: /${s.command} <${Object.keys(s.values).join('|')}${s.percent ? '|<n>%' : ''}> [queue]`
@@ -461,7 +648,7 @@ export function commands(on: On) {
       const rest = words.filter((_, i) => i !== at && i !== pc)
       if (value === undefined || rest.length > 1) return { text: usage }
       const queues = await openQueues($)
-      const q = oneQueue(queues, rest[0])
+      const q = await oneQueue(queues, rest[0], { dialog: (text, o) => $.ui.ask(text, o), origin: e.origin, question: `Which queue should /${s.command} ${e.args.trim()} change?` })
       if (typeof q === 'string') return { text: q }
       const same = currentValue(q.text, s.name) === value && (percent === undefined || percent === q.autoAdvance)
       const needs = value === 'on' ? (s.turnsOn ?? []).filter(([n, v]) => currentValue(q.text, n) !== v) : []

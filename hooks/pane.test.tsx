@@ -1,5 +1,10 @@
 import { expect, test } from 'claude-code/testing'
 
+// The engine's working-copy lookup, answered. Its event is newer than the
+// 2.1.328 type file that may be on disk (VcsDetect in queues.ts), so `on`
+// is untyped here.
+const onVcsDetect = (on: any, answer: () => object) => on('vcs.detect', answer)
+
 // A fake queues/ folder, and the engine's answers the pane needs.
 // With `listAt`, the queue files are in `<listAt>/queues` only: the relative
 // `queues` (where the shell's cd is) holds other files, and other folders none.
@@ -126,7 +131,7 @@ test('after the shell cds into a subfolder with a queues/ of its own, the pane f
 test('a worktree session finds the queue in the main copy the engine names', async ($, on) => {
   fakeFolder(on, { 'queue-demo.md': QUEUE }, undefined, '/repo')
   on('session.root', () => ({ value: '/repo/.claude/worktrees/w' }))
-  on('vcs.detect', () => ({ vcs: 'git', root: '/repo/.claude/worktrees/w', mainRoot: '/repo', revision: null, branch: null, defaultBranch: null, remote: null }))
+  onVcsDetect(on, () => ({ vcs: 'git', root: '/repo/.claude/worktrees/w', mainRoot: '/repo', revision: null, branch: null, defaultBranch: null, remote: null }))
   await $.session.start({ cwd: '/repo/.claude/worktrees/w', surface: 'terminal', isInteractive: true })
   const ui = await $.ui.mount(PANE('terminal'))
   expect((await ui.find({ type: 'Text', text: /2 Second/ }))?.text).toBe('▶ 2 Second')
@@ -158,7 +163,7 @@ test('a session started in a topic folder finds the queue folder above it', asyn
   fakeFolder(on, { 'queue-demo.md': QUEUE }, undefined, '/p/code')
   on('session.root', () => ({ value: '/p/code/queues/word-add-in' }))
   // The engine's lookup names the session's own folder, not the checkout above it.
-  on('vcs.detect', () => ({ vcs: 'git', root: '/p/code/queues/word-add-in', mainRoot: null, revision: null, branch: null, defaultBranch: null, remote: null }))
+  onVcsDetect(on, () => ({ vcs: 'git', root: '/p/code/queues/word-add-in', mainRoot: null, revision: null, branch: null, defaultBranch: null, remote: null }))
   await $.session.start({ cwd: '/p/code/queues/word-add-in', surface: 'terminal', isInteractive: true })
   const ui = await $.ui.mount(PANE('terminal'))
   expect((await ui.find({ type: 'Text', text: /2 Second/ }))?.text).toBe('▶ 2 Second')

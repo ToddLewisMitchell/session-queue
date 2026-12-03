@@ -1,6 +1,6 @@
 import type { EngineInterface, Register } from 'claude-code'
 import { afterTurn, busyAgents, cancelAdvance, noteNextSession, noteNotificationTurn } from './advance'
-import { commands, registerCommands } from './commands'
+import { commands, registerCommands, resumeNamed } from './commands'
 import { queueContext } from './context'
 import { display } from './display'
 import { guard, notePrompt } from './guard'
@@ -9,8 +9,8 @@ import { openQueues, pickQueues } from './queues'
 import { refresh } from './status'
 
 // Seven jobs, all read from the open queue files. Unnamed, `next-session` and
-// the commands mean the active queues: those not waiting for another open one
-// (`activeQueues` in queues.ts).
+// the commands mean the active queues: those not waiting for another open one,
+// and not paused while another is unpaused (`activeQueues` in queues.ts).
 // - The settings display (`display.tsx`): each active queue's settings in the
 //   prompt footer, a note on auto commits, and a toast on a change. Re-read
 //   when the session starts and after every turn (`refresh`), so a change
@@ -25,8 +25,9 @@ import { refresh } from './status'
 //   the Auto-commit setting says, unless the user's latest message approved the
 //   commit (`notePrompt`, fed every prompt below).
 // - Slash commands (`commands.ts`): `/queue` shows the queue,
-//   `/queue-<setting>` changes one settings line, and `/queue-remove` deletes
-//   a row and its topic file, with no model turn.
+//   `/queue-<setting>` changes one settings line, `/queue-remove` deletes a
+//   row and its topic file, and `/queue-pause` and `/queue-resume` set a queue
+//   aside and take it back, with no model turn.
 // - The queue pane (`pane.tsx`): `/queue-pane` opens a pane of the open rows,
 //   redrawn on every refresh (the settings are under the prompt).
 // - Auto-advance (`advance.ts`): when a session's row goes DONE and the queue's
@@ -213,6 +214,8 @@ export const register: Register = on => {
     // prompt queued into a running turn).
     const m = NEXT.exec(e.text)
     if (!m || e.command || e.isMeta || e.turnId !== undefined) return next(e)
+    // Naming a paused queue resumes it, before the clear and the files read.
+    if (m[1] !== undefined) await resumeNamed($, m[1])
     // Clear first only for the user's own typing (terminal or phone);
     // auto-advance clears for itself (`advance`).
     // With Clear on and the clear blocked (a background agent still at work),

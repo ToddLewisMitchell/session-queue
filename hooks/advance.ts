@@ -151,7 +151,7 @@ export async function afterTurn($: EngineInterface, submit: (text: string) => Pr
   if (on.length === 0) return
   const [usage, model] = await Promise.all([$.session.usage().catch(() => undefined), $.session.model().catch(() => '')])
   const stops: string[] = []
-  let go: { q: Queue; row: Row; d: Decision } | undefined
+  let go: { q: Queue; row: Row; d: NonNullable<Decision> } | undefined
   for (const q of on) {
     const d = decide(q, before[q.name], usage?.rateLimits ?? [], model, await $.clock.now())
     if (d && 'advance' in d) {

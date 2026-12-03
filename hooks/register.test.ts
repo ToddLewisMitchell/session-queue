@@ -258,6 +258,25 @@ test("a running background agent blocks the clear, and next-session doesn't run 
   expect(r.drop).toContain("Clear is on, but a background agent is still running, so the conversation can't be cleared yet")
 })
 
+test('next-session naming a paused queue resumes it first', async ($, on) => {
+  const files: Record<string, string> = {
+    'queue-word.md': '# Word\n\n**Pace.** balanced\n',
+    'queue-cross.md': '# Cross\n\nPaused 2026-12-01: blocked (row 2).\n\n**Pace.** balanced\n',
+  }
+  const { clock, calls } = fakeSession(on, files)
+  const toasts: string[] = []
+  on('fs.write', (_: unknown, e: { path: string; text: string }) => ((files[e.path.split('/').pop() ?? ''] = e.text), { value: undefined }))
+  on('ui.toast', (_: unknown, e: { text: string }) => (toasts.push(e.text), { value: undefined }))
+  await typed($, 'next-session cross')
+  await clock.settle()
+  expect(files['queue-cross.md']).toBe('# Cross\n\n**Pace.** balanced\n')
+  expect(toasts).toContain('session-queue: queue cross resumed.')
+  expect(calls).toEqual(['/clear', 'next-session cross'])
+  // An unpaused queue named is left as it is.
+  await typed($, 'next-session word')
+  expect(files['queue-word.md']).toBe('# Word\n\n**Pace.** balanced\n')
+})
+
 test('other prompts and origins pass through', async ($, on) => {
   const { clock, calls } = fakeSession(on, QUEUE_ON)
   await typed($, 'next-session please, after the fix')

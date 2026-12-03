@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
-import { removeRow, SETTINGS, setLine } from './commands'
-import { nextRow, parseQueue } from './queues'
+import { addPaused, oneQueue, pausedWhy, removeRow, SETTINGS, setLine } from './commands'
+import { activeQueues, nextRow, parseQueue, pausedOf } from './queues'
 
 // A fake queues/ folder the commands read and write, and the status lines and
 // commands the plugin registers.
@@ -77,7 +77,7 @@ const QUEUE = [
 test('the commands are registered at session start', async ($, on) => {
   const { registered } = fakeFolder(on, { 'queue-demo.md': QUEUE })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  expect(registered).toEqual(['queue', 'queue-remove', 'queue-parallels', 'queue-autostart', 'queue-autocommit', 'queue-autoclear', 'queue-autoadvance', 'queue-notify', 'queue-pane'])
+  expect(registered).toEqual(['queue', 'queue-pause', 'queue-resume', 'queue-remove', 'queue-parallels', 'queue-autostart', 'queue-autocommit', 'queue-autoclear', 'queue-autoadvance', 'queue-notify', 'queue-pane'])
 })
 
 test('/queue shows the open rows, the next row, and the settings', async ($, on) => {
@@ -401,4 +401,186 @@ test('/queue-remove says so when it cannot look at a topic file that is there', 
   const { ran } = fakeFolder(on, files, { refuseStat: true })
   expect((await run($, 'queue-remove', '4')).text).toContain("Couldn't delete its topic file, queues/d/four.md; delete it by hand.")
   expect(ran).toEqual([])
+})
+
+// --- Picking a queue, and pausing one ---------------------------------------
+
+// A queue with nothing in progress: its row 2 paused on a blocker.
+const STOPPED = QUEUE.replace('IN PROGRESS 2026-11-03 (building; s-1)', 'PAUSED 2026-11-03 (blocked; branch q/2-second)')
+
+// An engine stand-in for the dialog: answers with `answer`, or rejects (dismissed).
+const asker = (answer: string | Error, kind = 'composer') => {
+  const asked: { question: string; options: readonly string[] }[] = []
+  const ask = async (question: string, o: { options: readonly string[] }) => {
+    asked.push({ question, options: o.options })
+    if (answer instanceof Error) throw answer
+    return answer
+  }
+  return { asked, ask: { dialog: ask, origin: { kind }, question: 'Which queue?' } }
+}
+
+test('two to four active queues are offered in a dialog where the user typed the command', async () => {
+  const queues = ['a', 'b', 'c'].map(n => parseQueue(n, 'queues', QUEUE))
+  const { asked, ask } = asker('b')
+  expect(((await oneQueue(queues, undefined, ask)) as any).name).toBe('b')
+  expect(asked).toEqual([{ question: 'Which queue?', options: ['a', 'b', 'c'] }])
+  // From the phone too.
+  expect(((await oneQueue(queues, undefined, asker('c', 'bridge').ask)) as any).name).toBe('c')
+  // A name typed under Other, in any case; an unknown one is named back.
+  expect(((await oneQueue(queues, undefined, asker(' A ').ask)) as any).name).toBe('a')
+  expect(await oneQueue(queues, undefined, asker('zed').ask)).toBe('No open queue named zed. Open: a, b, c.')
+})
+
+test('without a dialog the reply lists the queues', async () => {
+  const reply = 'Two or more queues are active; name one: a, b.'
+  const two = ['a', 'b'].map(n => parseQueue(n, 'queues', QUEUE))
+  // Dismissed, sent by a plugin or the SDK, no ask given, or an engine without the dialog.
+  expect(await oneQueue(two, undefined, asker(new Error('dismissed')).ask)).toBe(reply)
+  for (const kind of ['plugin', 'sdk']) {
+    const { asked, ask } = asker('a', kind)
+    expect(await oneQueue(two, undefined, ask)).toBe(reply)
+    expect(asked).toEqual([])
+  }
+  expect(await oneQueue(two, undefined)).toBe(reply)
+  expect(await oneQueue(two, undefined, {
+        dialog: () => {
+          throw new TypeError('$.ui.ask is not a function')
+        },
+        origin: { kind: 'composer' },
+        question: 'q',
+      })).toBe(reply)
+  // One or none offered (a loop of Waits lines leaves none): no dialog.
+  const none = asker('a')
+  expect(await oneQueue(two, undefined, none.ask, [])).toBe('Two or more queues are active; name one: .')
+  expect(none.asked).toEqual([])
+  // More than the dialog holds.
+  const five = ['a', 'b', 'c', 'd', 'e'].map(n => parseQueue(n, 'queues', QUEUE))
+  const { asked, ask } = asker('a')
+  expect(await oneQueue(five, undefined, ask)).toBe('Two or more queues are active; name one: a, b, c, d, e.')
+  expect(asked).toEqual([])
+})
+
+test('a Paused line under the title counts; a note or a row status does not', () => {
+  for (const [line, date, why] of [
+    ['Paused 2026-12-03: blocked on the signing cert.', '2026-12-03', 'blocked on the signing cert'],
+    ['**Paused 2026-12-03.**', '2026-12-03', ''],
+    ['> Paused: waiting on review', undefined, 'waiting on review'],
+    ['Paused 2026-12-03', '2026-12-03', ''],
+  ] as const)
+    expect(pausedOf(QUEUE.replace('# Demo queue\n', `# Demo queue\n\n${line}\n`))).toEqual({ date, why })
+  for (const line of ['Paused rows resume from their notes.', 'PAUSED 2026-12-03: x', 'Paused.', 'Not paused: x'])
+    expect(pausedOf(QUEUE.replace('# Demo queue\n', `# Demo queue\n\n${line}\n`))).toBeUndefined()
+  // STOPPED's PAUSED row isn't a Paused line, nor is one below the title's lines.
+  expect(pausedOf(STOPPED)).toBeUndefined()
+  expect(pausedOf(QUEUE.replace('## Checks\n', '## Checks\nPaused: waiting on a vendor reply\n'))).toBeUndefined()
+  // A bold label's closing stars aren't part of the reason.
+  expect(pausedOf(QUEUE.replace('# Demo queue\n', '# Demo queue\n\n**Paused:** switched to docs\n'))).toEqual({ date: undefined, why: 'switched to docs' })
+})
+
+test('a paused queue is not active while another is; with every one paused, all are', () => {
+  const paused = addPaused(STOPPED, 'Paused 2026-12-03: blocked.')
+  const a = parseQueue('a', 'queues', STOPPED)
+  const b = parseQueue('b', 'queues', paused)
+  expect(activeQueues([a, b])).toEqual([a])
+  const a2 = parseQueue('a', 'queues', paused)
+  expect(activeQueues([a2, b])).toEqual([a2, b])
+  // A paused queue with a session running in it still counts.
+  const running = parseQueue('c', 'queues', addPaused(QUEUE, 'Paused 2026-12-03.'))
+  expect(activeQueues([a, running])).toEqual([a, running])
+})
+
+test('a name typed under Other must be one the dialog offered', async () => {
+  const a = parseQueue('a', 'queues', STOPPED)
+  const b = parseQueue('b', 'queues', STOPPED)
+  const c = parseQueue('c', 'queues', STOPPED)
+  expect(await oneQueue([a, b, c], undefined, asker('c').ask, [a, b])).toBe("Queue c isn't one to pick here. Two or more queues are active; name one: a, b.")
+})
+
+test('the reason comes from the first PAUSED row', () => {
+  expect(pausedWhy(STOPPED)).toBe('blocked (row 2)')
+  expect(pausedWhy(STOPPED.replace('(blocked; branch', '(waiting on API (v2) keys; branch'))).toBe('waiting on API (v2) keys (row 2)')
+  expect(pausedWhy(STOPPED.replace('(blocked; branch q/2-second)', '(waiting on API (v2) keys)'))).toBe('waiting on API (v2) keys (row 2)')
+  expect(pausedWhy(QUEUE.replace('| 4 | Fourth | `d/four.md` | TODO |', '| 4 | Fourth | `d/four.md` | PAUSED 2026-11-05 |'))).toBe('row 4 paused')
+  expect(pausedWhy(QUEUE)).toBe('')
+})
+
+test('addPaused puts the line under the title, keeping Windows line endings', () => {
+  expect(addPaused('# T\n\nBody\n', 'Paused 2026-12-03.')).toBe('# T\n\nPaused 2026-12-03.\n\nBody\n')
+  expect(addPaused('# T\r\nBody\r\n', 'Paused 2026-12-03.')).toBe('# T\r\n\r\nPaused 2026-12-03.\r\n\r\nBody\r\n')
+  expect(addPaused('Body\n', 'Paused 2026-12-03.')).toBe('Paused 2026-12-03.\n\nBody\n')
+  // A `# ` line below the settings isn't the title: the line goes at the top, where it's read.
+  const low = addPaused('**Pace.** off\n\n# notes\n', 'Paused 2026-12-03.')
+  expect(low).toBe('Paused 2026-12-03.\n\n**Pace.** off\n\n# notes\n')
+  expect(pausedOf(low)).toEqual({ date: '2026-12-03', why: '' })
+})
+
+test('/queue-pause sets a named queue aside; unnamed commands then reach the other, and /queue-resume undoes it', async ($, on) => {
+  const files: Record<string, string> = { 'queue-word.md': STOPPED, 'queue-cross.md': STOPPED }
+  fakeFolder(on, files)
+  // A reason can't be typed: it might start with another queue's name.
+  expect((await run($, 'queue-pause', 'word cross is blocked')).text).toBe('Usage: /queue-pause [queue]')
+  expect(files['queue-word.md']).toBe(STOPPED)
+  expect((await run($, 'queue-pause', 'cross')).text).toBe(
+    'Queue cross paused. Unnamed commands and next-session now go to queue word. next-session cross or /queue-resume cross resumes it.',
+  )
+  expect(files['queue-cross.md']).toMatch(/^# Demo queue\n\nPaused \d{4}-\d\d-\d\d: blocked \(row 2\)\.\n\n\*\*Branching/)
+  expect((await run($, 'queue-autoclear', 'off')).text).toBe('Queue word: Clear set to off.')
+  expect((await run($, 'queue-pause', 'cross')).text).toMatch(/^Queue cross is paused already \(\d{4}-\d\d-\d\d: blocked \(row 2\)\)\.$/)
+  // /queue: the active one first, the paused one marked.
+  const view = (await run($, 'queue')).text
+  expect(view.indexOf('Queue word ·') < view.indexOf('Queue cross ·')).toBe(true)
+  // A bare next-session runs word's row; cross's needs its name.
+  expect(view).toContain('next-session runs 2 (Second)')
+  expect(view).toContain('next-session cross runs 2 (Second)')
+  expect(view).toMatch(/Paused \d{4}-\d\d-\d\d: blocked \(row 2\); next-session cross or \/queue-resume cross resumes it/)
+  // Unnamed, the one paused queue resumes, its file as it was.
+  expect((await run($, 'queue-resume')).text).toBe(
+    'Queue cross resumed. Queues word and cross are both active now, so unnamed commands ask which; /queue-pause <queue> sets one aside.',
+  )
+  expect(files['queue-cross.md']).toBe(STOPPED)
+  expect((await run($, 'queue-resume')).text).toBe('No queue is paused.')
+  expect((await run($, 'queue-resume', 'word')).text).toBe("Queue word isn't paused.")
+})
+
+test('the only open queue paused still gets unnamed commands', async ($, on) => {
+  const files: Record<string, string> = { 'queue-a.md': STOPPED }
+  fakeFolder(on, files)
+  expect((await run($, 'queue-pause')).text).toBe(
+    'Queue a paused. No other queue is active, so unnamed commands still reach it. next-session a or /queue-resume a resumes it.',
+  )
+  expect((await run($, 'queue-notify', 'on')).text).toBe('Queue a: Notify set to on.')
+})
+
+test('/queue-pause refuses a queue with a session in progress, and has nothing to pause once all are', async ($, on) => {
+  const files: Record<string, string> = { 'queue-a.md': QUEUE, 'queue-b.md': STOPPED }
+  fakeFolder(on, files)
+  expect((await run($, 'queue-pause', 'a')).text).toBe(
+    "Queue a has row 2 (Second) in progress, so it wasn't paused. Pause it once that session stops (/queue-pause a).",
+  )
+  expect(files['queue-a.md']).toBe(QUEUE)
+  // Unnamed with two active (no dialog from here): the list.
+  expect((await run($, 'queue-pause')).text).toBe('Two or more queues are active; name one: a, b.')
+  // A paused queue with a session running still takes unnamed commands.
+  files['queue-a.md'] = addPaused(QUEUE, 'Paused 2026-12-03.')
+  expect((await run($, 'queue-pause')).text).toBe(
+    'Queue b paused. Unnamed commands and next-session now go to queue a. next-session b or /queue-resume b resumes it.',
+  )
+  expect((await run($, 'queue-pause')).text).toBe('No queue to pause: a and b are paused or waiting already.')
+  // With every queue paused and none running, all are active again.
+  files['queue-a.md'] = addPaused(STOPPED, 'Paused 2026-12-03.')
+  files['queue-b.md'] = STOPPED
+  expect((await run($, 'queue-pause', 'b')).text).toBe(
+    'Queue b paused. Every queue is paused now, so unnamed commands ask which. next-session b or /queue-resume b resumes it.',
+  )
+  expect((await run($, 'queue-pause')).text).toBe('No queue to pause: a and b are paused or waiting already.')
+  // Two paused: resume asks which (the list here).
+  expect((await run($, 'queue-resume')).text).toBe('Two or more queues are paused; name one: a, b.')
+})
+
+test('/queue-pause on a waiting queue says it was already set aside', async ($, on) => {
+  const files: Record<string, string> = { 'queue-a.md': STOPPED, 'queue-later.md': STOPPED.replace('# Demo queue\n', '# Later\n\nWaits for `queue-a.md`.\n') }
+  fakeFolder(on, files)
+  expect((await run($, 'queue-pause', 'later')).text).toBe(
+    "Queue later paused. It waits for queue a anyway, so unnamed commands didn't reach it before either. /queue-resume later resumes it.",
+  )
 })
