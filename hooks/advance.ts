@@ -17,8 +17,9 @@ import { activeQueues, nextRowOf, openQueues, rows, type Queue, type Row } from 
 //   paused, asked, or stopped for approval leaves its row unfinished, so the
 //   loop stops there by itself; a row another conversation finishes doesn't
 //   clear this one unless it is running a queue session too);
-// - the next row isn't PAUSED (resuming asks about its blocker), doesn't start
-//   with its discussion, and runs on the current model;
+// - the next row isn't PAUSED (resuming asks about its blocker) and runs on
+//   the current model. A row that starts with its discussion does start: the
+//   session presents its questions and waits, notifying when Notify is on;
 // - the weekly window (`seven_day`) is under the queue's percentage. The
 //   five-hour window (`five_hour`) at 98% or more doesn't stop it: it waits
 //   for the window's `resetsAt`, then goes on, so a session doesn't start only
@@ -85,7 +86,6 @@ export function decide(q: Queue, before: readonly string[] | undefined, limits: 
   if (!next) return { stop: 'no session left to run' }
   const name = `${next.id} (${short(next.session)})`
   if (/^PAUSED\b/i.test(next.status)) return { stop: `${name} is paused; resume it yourself` }
-  if (/starts with its discussion/i.test(next.session)) return { stop: `${name} starts with its discussion` }
   if (next.model && !model.toLowerCase().includes(next.model.toLowerCase()))
     return { stop: `${name} runs on ${next.model}; switch with /model` }
   const weekly = limits.find(l => l.kind === 'seven_day')

@@ -298,7 +298,7 @@ test('decide: each stop', () => {
   expect(stale && 'advance' in stale ? stale.resetAt : 'x').toBe(undefined) // reset has passed: the reading is stale
   expect(stopOf(decide(q(FINISHED), [], WEEKLY(10), 'claude-sonnet-5-5'))).toBe('2 (Second) runs on opus; switch with /model')
   expect(stopOf(decide(q(FINISHED.replace('| 2 | Second.', '| 2 | Second. **Starts with its discussion**.')), [], WEEKLY(10), opus))).toBe(
-    '2 (Second) starts with its discussion',
+    'advance 2',
   )
   expect(stopOf(decide(q(FINISHED.replace('| TODO |', '| PAUSED 2026-11-20 (blocked; branch) |')), [], WEEKLY(10), opus))).toBe(
     '2 (Second) is paused; resume it yourself',
