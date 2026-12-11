@@ -315,6 +315,25 @@ test('next-session attaches the queue file and the next topic file', async ($, o
   expect(text).not.toContain('LATER')
 })
 
+test('next-session says when the queue file is past its size limit', async ($, on) => {
+  const queue = TABLE(['| 1 | Next | `d/next.md` | TODO | opus |']) + `\n${'note '.repeat(2600)}\n`
+  const { clock, context } = fakeSession(on, { 'queue-demo.md': queue, 'next.md': 'NEXT TOPIC' }, { messages: 0 })
+  await typed($, 'next-session')
+  await clock.settle()
+  const text = context[0]?.join('\n') ?? ''
+  expect(text).toMatch(/queue-demo\.md is 1\d\.\d KB \(limit about 12 KB\): offer the user a roll-over/)
+  expect(text).toContain('NEXT TOPIC')
+})
+
+test('a queue file too long to attach still gets its size warning', async ($, on) => {
+  const queue = TABLE(['| 1 | Next | `d/next.md` | TODO | opus |']) + `\n${'note '.repeat(20_000)}\n`
+  const { clock, context } = fakeSession(on, { 'queue-demo.md': queue, 'next.md': 'NEXT TOPIC' }, { messages: 0 })
+  await typed($, 'next-session')
+  await clock.settle()
+  const text = context[0]?.join('\n') ?? ''
+  expect(text).toMatch(/too long to attach\. Read them yourself\. queue-demo\.md is 9\d\.\d KB \(limit about 12 KB\)/)
+})
+
 test('the conversation after a clear carries the context', async ($, on) => {
   const queue = TABLE(['| 1 | Paused | `d/p.md` | PAUSED 2026-11-19 (blocked; branch q/1-p) | opus |'])
   const { clock, calls, context } = fakeSession(on, { 'queue-demo.md': queue, 'p.md': 'PAUSED TOPIC' })

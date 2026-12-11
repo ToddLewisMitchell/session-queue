@@ -12,7 +12,7 @@ const QUEUE = /^queue-(.+)\.md$/
 const CLOSED = /^Closed\b[^\n]*\brecord only\b/im
 // How much of a queue file `openQueues` reads first to find that line, and
 // the size from which it does: an open queue is short (SKILL.md keeps it under
-// about 500 lines), so a smaller file is read once, whole.
+// about 500 lines and 12 KB, `MAX_BYTES`), so a smaller file is read once, whole.
 const HEAD = 2048
 const HEAD_FROM = 32_768
 // A queue that runs after another has a line starting "Waits for
@@ -289,6 +289,37 @@ export function userTests(text: string): string[] {
     .split('\n')
     .map(l => /^[ \t]*[-*][ \t]+\[ \][ \t]+(.*?)[ \t\r]*$/.exec(l)?.[1])
     .filter((t): t is string => !!t)
+}
+
+// --- Size ---------------------------------------------------------------------
+
+// SKILL.md keeps an open queue file under about 500 lines and 12 KB (about
+// 3,000 tokens), since every session reads it all, and rolls it over past
+// either (workflow 5). The user's decision (topic scripdex-findings/queue-size.md,
+// 2026-12-11): a byte limit too, since long rows filled 23 KB in 90 lines.
+export const MAX_LINES = 500
+export const MAX_BYTES = 12 * 1024
+
+// The UTF-8 size of `text`, as the file holds it on disk.
+export function utf8Bytes(text: string) {
+  let n = 0
+  for (const ch of text) {
+    const c = ch.codePointAt(0)!
+    n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4
+  }
+  return n
+}
+
+// Why the queue file is past its limit (`/queue` and next-session's attached
+// context say so), or undefined while it's within both.
+export function oversize(text: string): string | undefined {
+  const bytes = utf8Bytes(text)
+  const lines = text.split('\n').length - (text.endsWith('\n') ? 1 : 0)
+  const over = [
+    bytes > MAX_BYTES ? `${(bytes / 1024).toFixed(1)} KB (limit about 12 KB)` : undefined,
+    lines > MAX_LINES ? `${lines} lines (limit about ${MAX_LINES})` : undefined,
+  ].filter(Boolean)
+  return over.length > 0 ? over.join(', ') : undefined
 }
 
 // --- The session table ------------------------------------------------------

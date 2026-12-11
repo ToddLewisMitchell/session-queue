@@ -1,5 +1,5 @@
 import type { EngineInterface } from 'claude-code'
-import { insideQueueFolder, nextRow, openQueues, pickQueues, type Queue } from './queues'
+import { insideQueueFolder, nextRow, openQueues, oversize, pickQueues, type Queue } from './queues'
 
 // The context attached to a `next-session` prompt, so the session starts with
 // the queue file and the likely next row's topic file already in hand instead
@@ -85,8 +85,14 @@ async function attachedFiles($: EngineInterface, named: string | undefined) {
   if (picked.length === 0) return undefined
   const queueFiles = picked.map(q => block(`${q.dir}/queue-${q.name}.md`, q.text))
   const plural = picked.length > 1 ? 'files' : 'file'
+  // A queue past its size limit (SKILL.md, Files): said once, before the files.
+  const over = picked.flatMap(q => {
+    const why = oversize(q.text)
+    return why ? [`queue-${q.name}.md is ${why}: offer the user a roll-over (workflow 5) this session.`] : []
+  })
+  const warn = over.length > 0 ? ` ${over.join(' ')}` : ''
   const text = (what: string, files: string[]) =>
-    `session-queue attached ${what}, read as this prompt was sent. ${NOTE}\n\n${files.join('\n\n')}`
+    `session-queue attached ${what}, read as this prompt was sent. ${NOTE}${warn}\n\n${files.join('\n\n')}`
   // With several active queues and none named, the skill asks which to run, so
   // attach only the queue files. With one, its next topic file too, while it fits.
   const topic = picked.length === 1 ? await topicBlock($, picked[0]!) : undefined
@@ -95,5 +101,5 @@ async function attachedFiles($: EngineInterface, named: string | undefined) {
     if (both.length <= LIMIT) return both
   }
   const alone = text(`the open queue ${plural} only`, queueFiles)
-  return alone.length <= LIMIT ? alone : `session-queue left out the open queue ${plural}: too long to attach. Read them yourself.`
+  return alone.length <= LIMIT ? alone : `session-queue left out the open queue ${plural}: too long to attach. Read them yourself.${warn}`
 }

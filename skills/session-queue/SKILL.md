@@ -15,7 +15,7 @@ queues/                           always this name, at the project root (the plu
   <name>/<topic>.md               one topic file per session or to-do
 ```
 
-- **Queue file: short** (≤ about 500 lines), because every session reads it all. Only what `templates/queue.md` holds.
+- **Queue file: short** (≤ about 500 lines and 12 KB), because every session reads it all. Only what `templates/queue.md` holds. A Session cell is a short title (with its markers, such as **Branch**), and a DONE outcome about 20 words at most; details go in the topic file. The hooks module's `/queue` and `next-session` warn past either limit.
 - **Topic files: everything else.** The user's words, quoted and dated. Decisions, open questions, plans, and `## Session notes` appended by each session.
 - **Active queue.** A queue started to run after another has a line under its title, `Waits for queue-<name>.md: starts when it closes.` While that queue is open, the waiting one isn't active. A queue set aside while the user works in another has a line under its title, `Paused <date>: <why>.` It isn't active while another open queue is neither paused nor waiting, unless a session runs in it (an `IN PROGRESS` row). Every other open queue is active. A queue name always reaches a waiting or paused queue. On the user's word ("pause the docs queue"), add or delete the `Paused` line yourself.
 - **Git.** The queue file records whether its folder is committed (many users ignore `queues/` because notes are private). Never stage an ignored queue folder. In a committed one, stage only this session's own edits (`git add -p`), never another session's claim or notes.
@@ -141,7 +141,7 @@ When a conversation changes something a running session needs (a task folded in;
 **Running one** (`parallel-session <id>`, `next-session` beside a session in the main checkout, a yes to an offer, or Parallels `auto`): read `references/parallel-sessions.md` first.
 
 ### 5. Close, roll over, or re-open
-When the goal is met, the work moves to another goal, or the queue file passes about 500 lines:
+When the goal is met, the work moves to another goal, or the queue file passes about 500 lines or 12 KB:
 1. mark it closed: a line `Closed <date>, a record only.` under the title, in place of any `Re-opened` line, which moves to `## History` (see **Re-opening**). Prune the ordering notes as at a session's end. List any open `## User tests` lines and ask whether they move to the successor (★; risk: low) or stay as a record (risk: medium, since no open queue shows them); with no successor, they stay;
 2. start a successor with the open rows (workflow 1, as a roll-over);
 3. point the memory at the new file (only this queue's entry, if there are two).

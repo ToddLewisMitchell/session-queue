@@ -20,6 +20,7 @@ import {
   insideQueueFolder,
   rows,
   runnableQueues,
+  oversize,
   userTests,
   withoutPaused,
   type Queue,
@@ -332,6 +333,8 @@ export function view(q: Queue, waitsFor?: Queue, aside = false) {
   else for (const r of open) lines.push(`  ${r.id}  ${r.session}: ${r.status}`)
   const tests = userTests(q.text)
   if (tests.length > 0) lines.push(`User tests to run (${tests.length}):`, ...tests.map(t => `  - ${t}`))
+  const over = oversize(q.text)
+  if (over) lines.push(`Queue file is ${over}: roll it over, or shorten its DONE outcomes and Session cells`)
   return lines.join('\n')
 }
 

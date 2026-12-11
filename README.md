@@ -77,7 +77,7 @@ Every token in a conversation's context is paid for again on every turn. A long 
 
 **Less to read at the start of each session**
 - **Fresh session per queue item.** Each session starts with an empty context (`next-session` clears the old one for you) and reads only what it needs. Old conversations aren't carried forward.
-- **A short queue file.** About 500 lines at most, with one line per session. Every session reads it, so it's kept small on purpose.
+- **A short queue file.** About 500 lines and 12 KB at most, with one short line per session. Every session reads it, so it's kept small on purpose.
 - **One topic file per session.** A session reads its own topic file, not every past discussion. Finished topics stay on disk but aren't loaded.
 - **Closed queues are records.** When a queue is done or gets long, a successor carries over only the open rows. The old file isn't read again.
 - **Short memory handoffs.** The next session learns where things stand from a few lines, not from re-reading the last conversation.

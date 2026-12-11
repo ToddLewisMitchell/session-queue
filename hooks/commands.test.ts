@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 import { addPaused, oneQueue, pausedWhy, removeRow, SETTINGS, setLine, withPausedClaims } from './commands'
-import { activeQueues, isUnbuilt, nextRow, parseQueue, pausedOf, userTests } from './queues'
+import { activeQueues, isUnbuilt, nextRow, oversize, parseQueue, pausedOf, userTests, utf8Bytes } from './queues'
 
 // A fake queues/ folder the commands read and write, and the status lines and
 // commands the plugin registers.
@@ -622,4 +622,20 @@ test('/queue lists the open user tests', async ($, on) => {
   fakeFolder(on, { 'queue-demo.md': `${QUEUE}\n## User tests\n- [ ] 1 (First): try it by hand\n` })
   const { text } = await run($, 'queue')
   expect(text).toContain('User tests to run (1):\n  - 1 (First): try it by hand')
+  expect(text).not.toContain('Queue file is')
+})
+
+test('oversize names the byte and line limits a queue file passes', () => {
+  expect(utf8Bytes('aé€😀')).toBe(1 + 2 + 3 + 4)
+  expect(oversize('a\n'.repeat(500))).toBeUndefined()
+  expect(oversize('x'.repeat(12 * 1024))).toBeUndefined()
+  expect(oversize('x'.repeat(12 * 1024 + 1))).toBe('12.0 KB (limit about 12 KB)')
+  expect(oversize('a\n'.repeat(501))).toBe('501 lines (limit about 500)')
+  expect(oversize('x\n'.repeat(7000))).toBe('13.7 KB (limit about 12 KB), 7000 lines (limit about 500)')
+})
+
+test('/queue warns when the queue file is past its size limit', async ($, on) => {
+  fakeFolder(on, { 'queue-demo.md': `${QUEUE}\n${'note '.repeat(2600)}\n` })
+  const { text } = await run($, 'queue')
+  expect(text).toMatch(/Queue file is 1\d\.\d KB \(limit about 12 KB\): roll it over/)
 })
