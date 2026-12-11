@@ -14,6 +14,8 @@
 
 **Branching.** <work on main | branch per session | branch for risky sessions> (chosen <date>; see the skill's Branching section).
 
+<**Base.** <branch> (chosen <date>; merges into main at close, with approval; see the skill's Branching section).>
+
 **Parallels.** <off | auto> (chosen <date>; see the skill's Parallels section).
 
 **Auto-start.** <off | on: start building without waiting when there's nothing to decide> (chosen <date>; see the skill's Auto-start, Auto-commit, and Clear section).

@@ -22,6 +22,11 @@ import { noteAutoCommit } from './settings-state'
 //   just answered the question the dialog would ask. A push still asks.
 // - A commit or merge let through because Auto-commit is `on` is recorded, so
 //   its row in the transcript says so (display.tsx).
+// - With a **Base** line on an active queue (a long-lived branch the queue
+//   works on in place of main; SKILL.md, Branching), Auto-commit doesn't cover
+//   a commit or merge that lands on the default branch: that one asks, as if
+//   Auto-commit were off (`baseAsks`). The base reaches main only at close,
+//   with the user's approval.
 
 export type GitAction = 'commit' | 'merge' | 'push' | 'force-add' | 'unreadable'
 
@@ -189,6 +194,25 @@ const MAKES: Record<string, GitAction> = {
   merge: 'merge', pull: 'merge', push: 'push',
 }
 
+// A git command's subcommand and its arguments, from its words starting at
+// `git`, with the folder a `-C` sends it to (`at`, the last one given) and
+// whether it names a repository some other way (`--git-dir`, `--work-tree`).
+// Undefined when the words aren't git.
+export function gitWords(words: readonly string[]) {
+  if (!/(^|\/)git$/.test(words[0] ?? '')) return undefined
+  let at: string | undefined
+  let elsewhere = false
+  let i = 1
+  while (i < words.length && words[i]!.startsWith('-')) {
+    const w = words[i]!
+    if (w === '-C') at = words[i + 1]
+    if (/^--(git-dir|work-tree)\b/.test(w)) elsewhere = true
+    if (GIT_VALUE_OPTS.has(w)) i++
+    i++
+  }
+  return { sub: words[i] ?? '', args: words.slice(i + 1), at, elsewhere }
+}
+
 // What one simple command does that the guard cares about. Scripts it runs
 // (`bash -c '...'`, `eval ...`) are returned to be read in turn.
 export function gitAction(words: readonly string[]): { action?: GitAction; scripts: string[] } {
@@ -204,14 +228,9 @@ export function gitAction(words: readonly string[]): { action?: GitAction; scrip
     const c = words.findIndex((w, k) => k > i && /^-[a-z]*c[a-z]*$/.test(w))
     return { scripts: c > 0 && words[c + 1] !== undefined ? [words[c + 1]!] : [] }
   }
-  if (!/(^|\/)git$/.test(head)) return { scripts: [] }
-  i++
-  while (i < words.length && words[i]!.startsWith('-')) {
-    if (GIT_VALUE_OPTS.has(words[i]!)) i++
-    i++
-  }
-  const sub = words[i] ?? ''
-  const args = words.slice(i + 1)
+  const git = gitWords(words.slice(i))
+  if (!git) return { scripts: [] }
+  const { sub, args } = git
   const has = (...flags: string[]) => args.some(a => flags.includes(a))
   if (sub === 'add' || sub === 'stage') return { action: forcesQueues(args) ? 'force-add' : undefined, scripts: [] }
   const action = MAKES[sub]
@@ -260,6 +279,80 @@ export function gitActions(command: string, depth = 0): Set<GitAction> {
   }
   if ((!closed || !ok) && /\bgit\b/.test(command)) found.add('unreadable')
   return found
+}
+
+// Where each commit or merge in a command lands, for the base check: the
+// branch a `git checkout` or `git switch` earlier in the command moved to
+// (`branch`; `created` when it made that branch, `-b`, `-c`, ...), else
+// wherever HEAD is (no `branch`), in the folder a `-C` names (`at`). The
+// caller checks that a branch not `created` exists, so a checkout that only
+// restored a file, or one that made it from a remote (`--track`), asks.
+// 'unknown' when the guard can't follow it: a `cd`, `pushd`, or `popd` before
+// it, `--git-dir` or `--work-tree`, a checkout it can't read (`-`,
+// `--detach`), a checkout under another `-C` spelling, a checkout joined to
+// the rest other than by `&&` alone (a `;` or `||` runs on after a failed
+// checkout, a subshell's doesn't last), a rebase onto another branch, or a
+// commit or merge inside a script or substitution. A sketch, like the rest:
+// it fails toward asking.
+export type Landing = { branch?: string; created?: boolean; at?: string } | 'unknown'
+type Target = { name: string; created: boolean } | null | undefined
+
+export function landings(command: string): Landing[] {
+  const { text, ok: closed } = stripHeredocs(command)
+  const { commands, subs, ok } = simpleCommands(text)
+  if (!closed || !ok) return /\bgit\b/.test(command) ? ['unknown'] : []
+  // Quoted text counts too, which only ever makes it ask.
+  const andOnly = !/[;|&()\n]/.test(text.trim().replace(/&&/g, ''))
+  const out: Landing[] = []
+  // Each folder's branch after a checkout in this command, by its `-C` path
+  // ('' for none or `.`); null when it can't be told.
+  const moved = new Map<string, Target>()
+  let lost = false
+  for (const words of commands) {
+    const r = gitAction(words)
+    for (const s of r.scripts) if (writesHere(s)) out.push('unknown')
+    let i = 0
+    while (i < words.length && (PREFIX.has(words[i]!) || /^[A-Za-z_]\w*=/.test(words[i]!) || /^-/.test(words[i]!) || /^\d+[smhd]?$/.test(words[i]!)))
+      i++
+    if (words[i] === 'cd' || words[i] === 'pushd' || words[i] === 'popd') lost = true
+    const git = gitWords(words.slice(i))
+    if (!git) continue
+    const key = git.at === undefined || /^\.\/?$/.test(git.at) ? '' : git.at
+    if (git.sub === 'checkout' || git.sub === 'switch') {
+      moved.set(key, andOnly ? checkoutTarget(git.sub, git.args, moved.get(key)) : null)
+      continue
+    }
+    if (r.action !== 'commit' && r.action !== 'merge') continue
+    const target = moved.get(key)
+    const elsewhere = [...moved.keys()].some(k => k !== key)
+    const rebaseElsewhere = git.sub === 'rebase' && git.args.filter(a => !a.startsWith('-')).length > 1
+    if (lost || git.elsewhere || target === null || elsewhere || rebaseElsewhere) out.push('unknown')
+    else out.push({ ...(target ? { branch: target.name, created: target.created } : {}), ...(key ? { at: key } : {}) })
+  }
+  for (const s of subs) if (writesHere(s)) out.push('unknown')
+  return out
+}
+
+const writesHere = (script: string) => {
+  const a = gitActions(script)
+  return a.has('commit') || a.has('merge') || a.has('unreadable')
+}
+
+// The branch a checkout or switch moves to: the one it makes (`-b`, `-c`,
+// ...), else its one plain argument (which may be a file: the caller checks
+// it's a branch); `before` when it only restores files (a `--`, or more than
+// one plain argument); null for `-`, a detached HEAD, or an orphan.
+function checkoutTarget(sub: string, args: readonly string[], before: Target): Target {
+  const create = sub === 'switch' ? ['-c', '-C', '--create', '--force-create'] : ['-b', '-B']
+  const plain: string[] = []
+  for (let k = 0; k < args.length; k++) {
+    const a = args[k]!
+    if (a === '--') return before
+    if (create.includes(a)) return args[k + 1] === undefined ? null : { name: args[k + 1]!, created: true }
+    if (a === '--detach' || a === '--orphan' || (a === '-d' && sub === 'switch') || a === '-') return null
+    if (!a.startsWith('-')) plain.push(a)
+  }
+  return plain.length === 1 ? { name: plain[0]!, created: false } : before
 }
 
 // The words a short approval is made of: every word is from NAMED, BARE, or
@@ -383,6 +476,50 @@ async function queuesIgnored($: EngineInterface, dir: string) {
   }
 }
 
+// Runs git and returns its trimmed output (maybe empty), or undefined when it
+// fails.
+async function gitOut($: EngineInterface, args: string[], cwd: string | undefined) {
+  try {
+    const r = await $.process.run(['git', ...args], cwd ? { cwd } : undefined)
+    return r.exitCode === 0 ? r.stdout.trim() : undefined
+  } catch {
+    return undefined
+  }
+}
+
+// The repo's default branch: origin's HEAD, else whichever of `main` and
+// `master` exists. Undefined when it can't tell (none, or both with no remote).
+export async function defaultBranch($: EngineInterface, cwd: string | undefined, at: string[]) {
+  const origin = await gitOut($, [...at, 'symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'], cwd)
+  if (origin) return origin.replace(/^origin\//, '')
+  const found: string[] = []
+  for (const b of ['main', 'master'])
+    if ((await gitOut($, [...at, 'rev-parse', '--verify', '--quiet', `refs/heads/${b}`], cwd)) !== undefined) found.push(b)
+  return found.length === 1 ? found[0] : undefined
+}
+
+// Whether a commit or merge in this command needs the user's say although
+// Auto-commit is `on`, because an active queue has a base branch and the
+// commit or merge lands on the default branch, or the guard can't tell where
+// it lands. Git runs in the session's folder (a worktree session's own
+// checkout), else the folder that holds the queue folder (`dir`); a `-C` path
+// is passed on to it. A base that is the default branch itself is no base.
+async function baseAsks($: EngineInterface, command: string, dir: string, base: string) {
+  const cwd = (await $.session.cwd().catch(() => undefined)) ?? (dir === 'queues' ? undefined : dir.slice(0, -'/queues'.length))
+  for (const l of landings(command)) {
+    if (l === 'unknown') return true
+    const at = l.at !== undefined ? ['-C', l.at] : []
+    const main = await defaultBranch($, cwd, at)
+    if (!main) return true
+    if (main === base) continue
+    if (l.branch !== undefined && !l.created && (await gitOut($, [...at, 'rev-parse', '--verify', '--quiet', `refs/heads/${l.branch}`], cwd)) === undefined)
+      return true
+    const branch = l.branch ?? (await gitOut($, [...at, 'symbolic-ref', '--quiet', '--short', 'HEAD'], cwd))
+    if (!branch || branch === main) return true
+  }
+  return false
+}
+
 const NAME = 'session-queue'
 
 function commandOf(input: unknown) {
@@ -412,10 +549,18 @@ export function guard(on: On) {
       // A waiting queue runs no sessions yet, so its setting doesn't count (as
       // in the footer).
       const active = activeQueues(queues)
-      const asks = active.some(q => !q.autoCommit)
+      const off = active.some(q => !q.autoCommit)
+      const based = active.find(q => q.base !== undefined)
+      const toMain = !off && based !== undefined && (await baseAsks($, commandOf(e.input), based.dir, based.base!))
+      const asks = off || toMain
       if (asks && !(await read($, approved))) {
         const what = actions.has('commit') && actions.has('merge') ? 'commit and merge' : actions.has('commit') ? 'commit' : 'merge'
-        return { decision: 'ask', reason: `${NAME}: the queue's Auto-commit setting is off. Allow this ${what}?` }
+        return {
+          decision: 'ask',
+          reason: toMain
+            ? `${NAME}: the queue works on its base branch ${based!.base}, and this ${what} may land on the default branch, which Auto-commit doesn't cover. Allow it?`
+            : `${NAME}: the queue's Auto-commit setting is off. Allow this ${what}?`,
+        }
       }
       // For the note on the call's row (display.tsx).
       if (!asks && active.length > 0 && e.tool_use_id !== undefined) await noteAutoCommit($, e.tool_use_id).catch(() => undefined)

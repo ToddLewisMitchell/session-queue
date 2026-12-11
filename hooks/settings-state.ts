@@ -11,7 +11,7 @@ import { activeQueues, type Queue } from './queues'
 
 // Change a tag when its value's fields change: a reload keeps what the old
 // code stored, and the tag declines it.
-const settings = atom({ plugin: 'session-queue', key: 'settings' } as const, [], { shape: 'settings-6' })
+const settings = atom({ plugin: 'session-queue', key: 'settings' } as const, [], { shape: 'settings-7' })
 const autoCommits = atom({ plugin: 'session-queue', key: 'autoCommits' } as const, [], { shape: 'auto-commits-1' })
 // Enough for a long session's commits; older rows lose their note.
 const AUTO_COMMITS_KEPT = 50
@@ -24,6 +24,7 @@ export const settingsOf = (q: Queue): QueueSettings => ({
   clear: q.clear ? 'on' : 'off',
   notify: q.notify ? 'on' : 'off',
   autoAdvance: q.autoAdvance === undefined ? 'off' : `${q.autoAdvance}%`,
+  base: q.base ?? 'none',
 })
 
 // The settings shown, by the queue line's name, in the template's order.
@@ -34,14 +35,18 @@ export const SHOWN = [
   ['Clear', 'clear'],
   ['Auto-advance', 'autoAdvance'],
   ['Notify', 'notify'],
+  ['Base', 'base'],
 ] as const
 
 // Every setting as `name: value`, joined by ` · `: the prompt footer's text
 // (display.tsx) and `/queue`'s settings line (commands.ts), so the two read
 // the same. Clear reads as `auto-clear` there, after its command.
 const LABEL: Partial<Record<keyof QueueSettings, string>> = { clear: 'auto-clear' }
+// Base shows only when a queue has one: most work on main.
 export const summary = (s: QueueSettings) =>
-  SHOWN.map(([name, key]) => `${LABEL[key] ?? name.toLowerCase()}: ${key === 'autoAdvance' && s[key] !== 'off' ? `until ${s[key]} weekly` : s[key]}`).join(' · ')
+  SHOWN.filter(([, key]) => key !== 'base' || s.base !== 'none')
+    .map(([name, key]) => `${LABEL[key] ?? name.toLowerCase()}: ${key === 'autoAdvance' && s[key] !== 'off' ? `until ${s[key]} weekly` : s[key]}`)
+    .join(' · ')
 
 // What changed between two reads of the same queues, as toast lines
 // ("Parallels → auto"). A queue new to the list (the first read, a queue just

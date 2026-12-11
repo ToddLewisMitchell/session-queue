@@ -17,6 +17,8 @@ Read this only when starting a queue, or when the user asks to change the mode. 
 
 "Main" in this table means the repo's default branch, whatever it's called (often `main` or `master`). Use its real name when talking to the user.
 
+**A base branch** works with any mode: a **Base** line names a long-lived branch the queue uses in place of main, merged into main only at close, with approval (see **Base branch** under Branching in `SKILL.md`). Offer it when the work should reach main all at once.
+
 **Either way:**
 - Parallel sessions always get their own branch through their worktree, in every mode.
 - Nothing is committed or merged without the user's approval.
