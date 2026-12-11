@@ -1,6 +1,6 @@
 ---
 name: session-queue
-description: Run a project as a Markdown queue of sessions (queue file + topic files, a go-ahead before building, discussion first, risk lines, approval before commits, optional auto-start and auto-commit, a Parallels setting for parallel worktrees, and optional notifications). Use for `next-session`, `parallel-session <id>`, or starting, showing, adding to (`Add to the queue:` or `Enqueue:`), reordering, dropping from, pausing, changing the settings of, or closing a queue (`queues/queue-*.md`).
+description: Run a project as a Markdown queue of sessions (queue file + topic files, a go-ahead before building, discussion first, risk lines, approval before commits, optional auto-start and auto-commit, a Parallels setting for parallel worktrees, and optional notifications). Use for `next-session`, `parallel-session <id>`, or starting, showing, adding to (`Add to the queue:` or `Enqueue:`), reordering, dropping from, pausing, changing the settings of, closing, or re-opening a queue (`queues/queue-*.md`).
 ---
 
 # Session queue
@@ -118,6 +118,7 @@ When a conversation changes something a running session needs (a task folded in;
    - the Checks pass, or fail only as the recorded baseline did (give the counts);
    - the code review named in the Checks (e.g. `/code-review`) has run on the diff, with findings applied or explained. Reading the diff yourself doesn't count. If it can't run here, say so in the commit proposal and ask whether to commit without it;
    - session notes are in the topic file;
+   - ordering notes under the table: delete each sentence that names rows, all of them `DONE` or `DROPPED` now; leave one that names an open row, or none;
    - the one-line handoff, saying DONE, is written (Principle 7);
    - the row says `IN PROGRESS <date> (waiting for approval; <session>)`, and a commit message is proposed (notify if on). With **Auto-commit** `on` and nothing to stop for, skip both and commit now.
 
@@ -133,13 +134,18 @@ When a conversation changes something a running session needs (a task folded in;
 
 **Running one** (`parallel-session <id>`, `next-session` beside a session in the main checkout, a yes to an offer, or Parallels `auto`): read `references/parallel-sessions.md` first.
 
-### 5. Close or roll over
+### 5. Close, roll over, or re-open
 When the goal is met, the work moves to another goal, or the queue file passes about 500 lines:
-1. mark it closed: a line `Closed <date>, a record only.` under the title;
+1. mark it closed: a line `Closed <date>, a record only.` under the title, in place of any `Re-opened` line, which moves to `## History` (see **Re-opening**). Prune the ordering notes as at a session's end;
 2. start a successor with the open rows (workflow 1, as a roll-over);
 3. point the memory at the new file (only this queue's entry, if there are two).
 
 A queue waiting for the closed one: on a roll-over, point its `Waits for` line at the successor, so it keeps waiting. Otherwise it becomes active: tell the user it's next, and point the memory at it.
+
+**Re-opening**, on the user's word ("re-open the docs queue"). If the queue was rolled over, its open rows are in the successor: ask before re-opening it rather than the successor.
+1. Replace its `Closed` line with one line, `Re-opened <date>: <why>.`
+2. Move the old `Closed` line, and any older close or re-open notes under the title, to a `## History` section at the end of the file, one item each, oldest first: `- <date>: closed (<why>)` or `- <date>: re-opened (<why>)`. An item never starts with `Closed`, which the plugin reads as the queue's own closed line.
+3. It's active now: offer to pause the queue the user was in, as workflow 3, step 1's **Switching queues** (its claim set aside first), and point the memory at it (only this queue's entry, if there are two). A queue whose `Waits for` line names this one would wait again: offer ★ delete that line, so it stays active (Risk: low), or keep it waiting (Risk: medium if a session runs in it).
 
 ### 6. Show the queue
 For "where's the queue?" or similar. Read only the queue file, `git worktree list`, and `ListAgents` (if the host has it); change nothing. Show each open row (id, title, status), what `next-session` would run next and on which model, any `PAUSED` reasons, and any `IN PROGRESS` claim whose named session isn't in `ListAgents` (possibly stale; without messaging, say you can't tell). With two open queues, show the one the user named, else each active one, then any paused one (its why) and any waiting one (what it waits for).

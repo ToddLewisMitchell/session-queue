@@ -33,6 +33,7 @@ The settings in the prompt footer, the automatic `/clear` before `next-session`,
 | `/queue-resume [name]` | Takes a paused queue back, so it's active again |
 | "Drop <task> from the queue" | Marks it dropped and keeps it on record |
 | "Close the queue" | Closes it as a record and starts a successor with the open rows |
+| "Re-open the <name> queue" | Replaces its Closed line with one Re-opened line, moves the older history to a list at the end of the file, and offers to pause the queue you were in |
 | "Start a queue to run after this one" / "Move <task> to it" | Writes a second queue with the same settings, asking only its goal and name; it waits until the first one closes, so `next-session` keeps running the first without asking which |
 
 ## Why use it

@@ -4,6 +4,8 @@
 
 <Waits for queue-<other>.md: starts when it closes.>
 
+<Re-opened <date>: <why>.>
+
 **Goal.** <One sentence.>
 
 **How the queue runs.** With the `session-queue` skill (workflows, principles, parallel sessions). Only this project's specifics are below. The queue folder is <committed | ignored by git: never stage it>.
@@ -44,3 +46,7 @@ For a parallel session in a git worktree:
 | 3 | <What it does>. **Branch** (risky: <why>) | `<name>/<topic>.md` | TODO (after 1) | <model> |
 
 <Ordering notes, e.g. "2 and 4 don't depend on each other. 5 comes last.">
+
+<## History (only once the queue has been closed and re-opened; oldest first)
+- <date>: closed (<why>)
+- <date>: re-opened (<why>)>

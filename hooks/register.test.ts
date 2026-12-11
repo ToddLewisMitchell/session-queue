@@ -86,6 +86,14 @@ test('a row that mentions closing a record stays open', async ($, on) => {
   expect(await footer($)).toBe(`queue · ${shown({ parallels: 'auto' })}`)
 })
 
+test('a re-opened queue, its old Closed line moved to History, is open', async ($, on) => {
+  fakeQueues(on, {
+    'queue-demo.md': '# Demo\n\nRe-opened 2026-12-11: one more fix.\n\n**Pace.** speed\n\n## History\n- 2026-12-08: closed (Closed 2026-12-08, a record only)\n',
+  })
+  await start($)
+  expect(await footer($)).toBe(`queue · ${shown({ parallels: 'auto' })}`)
+})
+
 test('two queues on different Parallels settings are named; Pace balanced reads as off', async ($, on) => {
   fakeQueues(on, {
     'queue-a.md': '**Pace.** speed\n',
