@@ -252,6 +252,12 @@ export function isWaiting(q: Queue, queues: Queue[]) {
 // queue, paused or not (`/queue-pause` chooses among the unpaused ones).
 export const runnableQueues = (queues: Queue[]) => queues.filter(q => !isWaiting(q, queues))
 
+// An IN PROGRESS claim with nothing built yet: at the `scope` or `discussion`
+// stage (`IN PROGRESS <date> (<stage>; <session>)`). `/queue-pause` pauses it
+// with its queue (the skill's Status, "Setting a claim aside"). A claim with
+// no stage that can be read counts as built, so it's never paused unasked.
+export const isUnbuilt = (status: string) => /^IN PROGRESS\b[^(]*\(\s*(?:scope|discussion)\b/i.test(status)
+
 // Whether a session runs in `q` (an IN PROGRESS row).
 export const isRunning = (q: Queue) => rows(q.text).some(r => /^IN PROGRESS\b/i.test(r.status))
 

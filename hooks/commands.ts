@@ -7,6 +7,7 @@ import {
   afterIds,
   DEFAULT_PERCENT,
   isOpen,
+  isUnbuilt,
   isWaiting,
   nextRow,
   waitedFor,
@@ -21,6 +22,7 @@ import {
   runnableQueues,
   withoutPaused,
   type Queue,
+  type Row,
 } from './queues'
 
 // Slash commands that read or change the queue file with no model turn:
@@ -35,7 +37,9 @@ import {
 //   names that file (`deleteTopic`). The name may come first.
 // - `/queue-pause [name]` and `/queue-resume [name]`: add or take out
 //   the queue's Paused line, which sets it aside while another queue is
-//   worked in (a paused queue isn't active while another one is).
+//   worked in (a paused queue isn't active while another one is). Pausing
+//   makes a claim still at `scope` or `discussion` PAUSED too; a claim past
+//   that stops it.
 // The queue name is needed only with two active queues (a queue waiting for
 // another, or paused, isn't active); it and the value may come in either
 // order, in any case. Unnamed with two to four, where the user typed the
@@ -228,6 +232,22 @@ export function pausedWhy(text: string) {
   const why = /\((.*?)(?:;|\)\s*$)/.exec(row.status)?.[1]?.trim().replace(/[.\s]+$/, '')
   return why ? `${why} (row ${row.id})` : `row ${row.id} paused`
 }
+
+// The queue text with every IN PROGRESS claim at `scope` or `discussion` made
+// `PAUSED <date> (queue set aside; no partial work)`, the rest unchanged.
+export function withPausedClaims(text: string, date: string) {
+  return text.replace(ROW_CELLS, (line, id: string, session: string, topic: string, status: string, model: string) => {
+    const s = status.trim().replace(/\*\*/g, '')
+    if (!/^IN PROGRESS\b/i.test(s) || !isUnbuilt(s)) return line
+    return `|${id}|${session}|${topic}| PAUSED ${date} (queue set aside; no partial work) |${model}|`
+  })
+}
+// ` by <session>` from a claim's `(<stage>; <session>)`, or empty.
+const claimant = (status: string) => {
+  const who = /\([^;)]*;\s*([^)]*?)\s*\)/.exec(status)?.[1]
+  return who ? ` by ${who}` : ''
+}
+const ROW_CELLS = /^\|([^|\n]*)\|([^|\n]*)\|([^|\n]*)\|([^|\n]*)\|([^|\n]*)\|(?=[ \t\r]*$)/gm
 
 // A Paused line's date and reason, as a reply shows them.
 const pausedText = (p: NonNullable<Queue['paused']>) => [p.date, p.why].filter(Boolean).join(': ') || 'no reason given'
@@ -569,18 +589,27 @@ export function commands(on: On) {
     const path = `${q.dir}/queue-${q.name}.md`
     let text: string
     let why = ''
+    let claimed: Row[] = []
     try {
       // Read again, since a dialog may have been open a while.
       const current = await $.fs.read(path)
-      const running = rows(current).find(r => /^IN PROGRESS\b/i.test(r.status))
+      const claims = rows(current).filter(r => /^IN PROGRESS\b/i.test(r.status))
+      // A claim past its scope has work under way: Stopping early's question
+      // is the session's to ask, not this command's.
+      const running = claims.find(r => !isUnbuilt(r.status))
       if (running)
         return {
           text: `Queue ${q.name} has row ${running.id} (${running.session}) in progress, so it wasn't paused. Pause it once that session stops (/queue-pause ${q.name}).`,
         }
       if (pausedOf(current)) return { text: `Queue ${q.name} is paused already.` }
-      why = pausedWhy(current)
-      text = addPaused(current, `Paused ${today(await $.clock.now())}${why ? `: ${why}` : ''}.`)
+      const date = today(await $.clock.now())
+      // A claim at `scope` or `discussion` has nothing built: it's paused with
+      // its queue, so no session names it as running.
+      const unclaimed = withPausedClaims(current, date)
+      why = pausedWhy(unclaimed)
+      text = addPaused(unclaimed, `Paused ${date}${why ? `: ${why}` : ''}.`)
       await $.fs.write(path, text)
+      if (claims.length > 0) claimed = claims
     } catch {
       return { text: `Couldn't update ${path}; nothing was changed.` }
     }
@@ -602,7 +631,11 @@ export function commands(on: On) {
           : others.length === 1
           ? `Unnamed commands and next-session now go to queue ${others[0]!.name}.`
           : `Queues ${list(others.map(o => o.name))} are still active, so unnamed commands ask which.`
-    return { text: `Queue ${q.name} paused. ${where} next-session ${q.name} or /queue-resume ${q.name} resumes it.` }
+    const rowsNote =
+      claimed.length === 0
+        ? ''
+        : ` ${list(claimed.map(r => `${r.id === claimed[0]!.id ? 'Row' : 'row'} ${r.id} (${r.session}), claimed${claimant(r.status)}`))} with nothing built, ${claimed.length > 1 ? 'are' : 'is'} PAUSED too; if ${claimed.length > 1 ? 'those sessions are' : 'that session is'} still open, tell ${claimed.length > 1 ? 'them' : 'it'}.`
+    return { text: `Queue ${q.name} paused.${rowsNote} ${where} next-session ${q.name} or /queue-resume ${q.name} resumes it.` }
   })
 
   on('command.run', { command: 'queue-resume' }, async ($, e) => {

@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
-import { addPaused, oneQueue, pausedWhy, removeRow, SETTINGS, setLine } from './commands'
-import { activeQueues, nextRow, parseQueue, pausedOf } from './queues'
+import { addPaused, oneQueue, pausedWhy, removeRow, SETTINGS, setLine, withPausedClaims } from './commands'
+import { activeQueues, isUnbuilt, nextRow, parseQueue, pausedOf } from './queues'
 
 // A fake queues/ folder the commands read and write, and the status lines and
 // commands the plugin registers.
@@ -489,6 +489,15 @@ test('a paused queue is not active while another is; with every one paused, all 
   expect(activeQueues([a, running])).toEqual([a, running])
 })
 
+test('withPausedClaims pauses only claims at scope or discussion', () => {
+  const two = QUEUE.replace('(building; s-1)', '(scope; s-1)')
+  expect(withPausedClaims(two, '2026-12-11')).toBe(QUEUE.replace('IN PROGRESS 2026-11-03 (building; s-1)', 'PAUSED 2026-12-11 (queue set aside; no partial work)'))
+  expect(withPausedClaims(QUEUE, '2026-12-11')).toBe(QUEUE)
+  expect(isUnbuilt('**IN PROGRESS 2026-11-03 (discussion; s-1)**'.replace(/\*\*/g, ''))).toBe(true)
+  expect(isUnbuilt('IN PROGRESS 2026-11-03 (waiting for approval; s-1)')).toBe(false)
+  expect(isUnbuilt('TODO (scope later)')).toBe(false)
+})
+
 test('a name typed under Other must be one the dialog offered', async () => {
   const a = parseQueue('a', 'queues', STOPPED)
   const b = parseQueue('b', 'queues', STOPPED)
@@ -558,6 +567,14 @@ test('/queue-pause refuses a queue with a session in progress, and has nothing t
     "Queue a has row 2 (Second) in progress, so it wasn't paused. Pause it once that session stops (/queue-pause a).",
   )
   expect(files['queue-a.md']).toBe(QUEUE)
+  // A claim with nothing built is paused with its queue.
+  files['queue-c.md'] = QUEUE.replace('(building; s-1)', '(scope; s-1)')
+  expect((await run($, 'queue-pause', 'c')).text).toBe(
+    'Queue c paused. Row 2 (Second), claimed by s-1 with nothing built, is PAUSED too; if that session is still open, tell it. Queues a and b are still active, so unnamed commands ask which. next-session c or /queue-resume c resumes it.',
+  )
+  expect(files['queue-c.md']).toMatch(/^Paused \d{4}-\d\d-\d\d: queue set aside \(row 2\)\.$/m)
+  expect(files['queue-c.md']).toMatch(/\| PAUSED \d{4}-\d\d-\d\d \(queue set aside; no partial work\) \| opus \|/)
+  delete files['queue-c.md']
   // Unnamed with two active (no dialog from here): the list.
   expect((await run($, 'queue-pause')).text).toBe('Two or more queues are active; name one: a, b.')
   // A paused queue with a session running still takes unnamed commands.
