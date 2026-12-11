@@ -18,6 +18,8 @@ export type QueueSettings = {
   notify: 'on' | 'off'
   // `off`, or the weekly percentage it runs until (`80%`).
   autoAdvance: string
+  // The Base line's branch, or `none`.
+  base: string
 }
 
 declare module 'claude-code' {

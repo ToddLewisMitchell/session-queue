@@ -39,7 +39,7 @@ queues/                           always this name, at the project root (the plu
 8. **Name sessions, not just ids.** The user doesn't have the table open. Everywhere outside the queue file (replies, questions, commit proposals, notifications, and messages), follow each session id with a short name of two to four words from its Session cell, every time it appears, not just the first: "R22 (CSV export) waits for R19 (date parser)", never "R22 waits for R19".
 
 ## Settings
-Each setting (Branching, Parallels, Auto-start, Auto-commit, Clear, Auto-advance, Notify) is a queue-file line in the form `**<Name>.** <setting> (chosen <date>; ...)`. Keep that form: the plugin reads these lines and shows them under the prompt. The user can change one any time: a targeted edit, with the date.
+Each setting (Branching, Base, Parallels, Auto-start, Auto-commit, Clear, Auto-advance, Notify) is a queue-file line in the form `**<Name>.** <setting> (chosen <date>; ...)`. Keep that form: the plugin reads these lines and shows them under the prompt. The user can change one any time: a targeted edit, with the date.
 
 Where the plugin's hooks module runs, the user can also change one with a slash command (`/queue-parallels`, `/queue-autostart`, `/queue-autocommit`, `/queue-autoclear`, `/queue-autoadvance`, or `/queue-notify`, then the value and, with two active queues, the queue's name), see the queue with `/queue` (workflow 6), delete a row and its topic file with `/queue-remove <id>`, and set a queue aside or take it back with `/queue-pause [name]` (the why from its `PAUSED` row; a claim at `scope` or `discussion` is paused with it) and `/queue-resume [name]`. Unnamed, with two to four active queues, a command the user typed lists them in a dialog to pick from. These edit or read the queue file with no model turn: don't redo a change one reports.
 
@@ -52,6 +52,8 @@ The user picks one of three modes when the queue starts. Always use the full mod
 - **branch for risky sessions**: main, except rows marked **Branch** (judged risky by the user or a topic file). Those follow branch per session.
 
 An abandoned branch session leaves main untouched. Ask before deleting an unmerged branch.
+
+**Base branch.** A queue can work on a long-lived branch in place of main, named by a line `**Base.** <branch> (chosen <date>; merges into main at close, with approval)`. Then "main" means the base in every mode, parallel sessions too: sessions commit on it, and **Branch** rows branch from it and merge back into it. The first session creates it from main if it's missing. When main moves on, merge main into the base and rerun the Checks. The base merges into main only at close (workflow 5), and only with the user's approval, whatever **Auto-commit** says. Where the hooks module runs, its commit guard asks before any commit or merge that lands on the default branch while a queue has a base.
 
 **Merge conflicts:** stop. Show the conflicting files and a proposed resolution, with a risk line, and resolve only after the user says go. Then rerun the Checks before going on.
 
@@ -142,7 +144,7 @@ When a conversation changes something a running session needs (a task folded in;
 
 ### 5. Close, roll over, or re-open
 When the goal is met, the work moves to another goal, or the queue file passes about 500 lines or 12 KB:
-1. mark it closed: a line `Closed <date>, a record only.` under the title, in place of any `Re-opened` line, which moves to `## History` (see **Re-opening**). Prune the ordering notes as at a session's end. List any open `## User tests` lines and ask whether they move to the successor (★; risk: low) or stay as a record (risk: medium, since no open queue shows them); with no successor, they stay;
+1. mark it closed: a line `Closed <date>, a record only.` under the title, in place of any `Re-opened` line, which moves to `## History` (see **Re-opening**). Prune the ordering notes as at a session's end. With a **Base** line, propose merging the base into main (`--no-ff`, the Checks rerun) and wait for approval, unless a successor keeps working on the base. List any open `## User tests` lines and ask whether they move to the successor (★; risk: low) or stay as a record (risk: medium, since no open queue shows them); with no successor, they stay;
 2. start a successor with the open rows (workflow 1, as a roll-over);
 3. point the memory at the new file (only this queue's entry, if there are two).
 

@@ -105,6 +105,14 @@ export function advancePercent(text: string): number | undefined {
   return Math.min(100, Math.max(1, n))
 }
 
+// The branch a Base line names: its first word, backticks taken off and case
+// kept (git's branch names are case-sensitive). `none`, `off`, or no line is
+// no base.
+export function baseOf(text: string): string | undefined {
+  const b = /^\*\*Base\.\*\*[ \t]*`?([^\s`(]+)`?/im.exec(text)?.[1]
+  return b === undefined || /^(none|off)$/i.test(b) ? undefined : b
+}
+
 export type Parallels = 'off' | 'auto'
 export type Queue = {
   name: string
@@ -123,6 +131,9 @@ export type Queue = {
   // the row of that queue it waits for, when the line names one.
   waitsFor: string | undefined
   waitsForRow: string | undefined
+  // The long-lived branch the queue works on in place of main, from its Base
+  // line (`baseOf`), when it has one.
+  base: string | undefined
   // Its Paused line's date and reason, when it has one.
   paused: { date: string | undefined; why: string } | undefined
 }
@@ -212,6 +223,7 @@ export function parseQueue(name: string, dir: string, text: string): Queue {
     clear: clearOn(settingValue(text, 'Clear')),
     notify: settingValue(text, 'Notify') === 'on',
     autoAdvance: advancePercent(text),
+    base: baseOf(text),
     ...waitsOf(text),
     paused: pausedOf(text),
   }

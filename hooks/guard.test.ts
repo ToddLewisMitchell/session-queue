@@ -1,5 +1,7 @@
 import { expect, test } from 'claude-code/testing'
-import { approvalOf, clauseRecommendsCommit, gitActions, picksRecommended } from './guard'
+import { approvalOf, clauseRecommendsCommit, gitActions, landings, picksRecommended } from './guard'
+import { baseOf, parseQueue } from './queues'
+import { settingsOf, summary } from './settings-state'
 
 // --- Reading the command line ----------------------------------------------
 
@@ -76,12 +78,13 @@ test('a command it cannot read asks when it mentions git', () => {
 
 // --- The verdicts ------------------------------------------------------------
 
-function fake(on: any, files: Record<string, string>, opts: { ignored?: boolean; core?: 'allow' | 'ask' | 'deny'; reply?: string } = {}) {
+function fake(on: any, files: Record<string, string>, opts: { ignored?: boolean; core?: 'allow' | 'ask' | 'deny'; reply?: string; run?: (argv: readonly string[], cwd?: string) => unknown } = {}) {
   on('fs.list', () => ({
     value: Object.keys(files).map(name => ({ name, kind: 'file', size: 1, mtimeMs: 0, isLink: false })),
   }))
   on('fs.read', (_: unknown, e: { path: string }) => ({ value: files[e.path.split('/').pop() ?? ''] }))
-  on('process.run', () => ({ value: { exitCode: opts.ignored ? 0 : 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('process.run', (_: unknown, e: { argv: readonly string[]; init?: { cwd?: string } }) =>
+    opts.run ? opts.run(e.argv, e.init?.cwd) : { value: { exitCode: opts.ignored ? 0 : 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
   on('tool.check', () => ({ decision: opts.core ?? 'allow' }))
   on('prompt.submit', (_: unknown, e: { text: string }) => ({ text: e.text }))
   // Claude's last reply, which a bare "yes" answers.
@@ -184,6 +187,125 @@ test('an unreadable git command asks', async ($, on) => {
 test('force-staging a committed queue folder is allowed', async ($, on) => {
   fake(on, AUTO, { ignored: false })
   expect((await check($, 'git add -f queues/')).decision).toBe('allow')
+})
+
+// --- A base branch ------------------------------------------------------------
+
+test('a Base line names its branch, case and slashes kept', () => {
+  expect(baseOf('**Base.** cross-platform (chosen 2026-12-11; merges into main at close, with approval)\n')).toBe('cross-platform')
+  expect(baseOf('**Base.** `Release/v2` (chosen 2026-12-11)\n')).toBe('Release/v2')
+  expect(baseOf('**Base.** none\n')).toBe(undefined)
+  expect(baseOf('**Branching.** work on main\n')).toBe(undefined)
+})
+
+test('the settings line shows a base only when there is one', () => {
+  expect(summary(settingsOf(parseQueue('a', 'queues', '**Base.** dev (chosen 2026-12-11)\n')))).toContain('base: dev')
+  expect(summary(settingsOf(parseQueue('a', 'queues', '**Auto-commit.** on\n')))).not.toContain('base')
+})
+
+test('where each commit or merge lands', () => {
+  expect(landings('git commit -m x')).toEqual([{}])
+  expect(landings('git checkout main && git merge --no-ff dev')).toEqual([{ branch: 'main', created: false }])
+  expect(landings('git switch dev && git merge --no-ff q/6-x && git branch -d q/6-x')).toEqual([{ branch: 'dev', created: false }])
+  expect(landings('git checkout -b q/6-x dev && git commit -m x')).toEqual([{ branch: 'q/6-x', created: true }])
+  expect(landings('git -C . checkout main && git commit -m x')).toEqual([{ branch: 'main', created: false }])
+  expect(landings('git checkout -- a.ts && git commit -am x')).toEqual([{}])
+  expect(landings('git -C .claude/worktrees/6-x commit -m x')).toEqual([{ at: '.claude/worktrees/6-x' }])
+  expect(landings('git status; git commit -m x')).toEqual([{}])
+  expect(landings('git status && git log')).toEqual([])
+})
+
+test('where it cannot follow, a landing is unknown', () => {
+  expect(landings('cd ../other && git commit -m x')).toEqual(['unknown'])
+  expect(landings('git checkout - && git merge dev')).toEqual(['unknown'])
+  expect(landings('git switch --detach HEAD~1 && git commit -m x')).toEqual(['unknown'])
+  expect(landings('git --git-dir=../x/.git commit -m x')).toEqual(['unknown'])
+  expect(landings(`bash -c 'git checkout main && git merge dev'`)).toEqual(['unknown'])
+  expect(landings('git rebase main dev')).toEqual(['unknown'])
+  expect(landings('git -C wt switch main && git commit -m x')).toEqual(['unknown'])
+  expect(landings('(git checkout dev); git commit -am x')).toEqual(['unknown'])
+  expect(landings('git checkout dev; git commit -am x')).toEqual(['unknown'])
+  expect(landings(`git commit -m 'unclosed`)).toEqual(['unknown'])
+})
+
+// A repo whose default branch is `main` (origin's HEAD unless `noRemote`, then
+// by the branches that exist) with HEAD on `head`.
+function fakeRepo(on: any, files: Record<string, string>, head: string | undefined, o: { noRemote?: boolean; both?: boolean } = {}) {
+  const out = (ok: boolean, stdout = '') => ({ value: { exitCode: ok ? 0 : 1, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+  fake(on, files, { run: argv => {
+    const a = argv.join(' ')
+    if (a.includes('refs/remotes/origin/HEAD')) return out(!o.noRemote, 'origin/main\n')
+    if (a.endsWith('--short HEAD')) return out(head !== undefined, `${head}\n`)
+    if (a.includes('refs/heads/main') || a.includes('refs/heads/dev')) return out(true)
+    if (a.includes('refs/heads/master')) return out(!!o.both)
+    return out(false)
+  } })
+}
+
+const BASED = { 'queue-a.md': '**Auto-commit.** on (chosen 2026-12-11)\n\n**Base.** dev (chosen 2026-12-11)\n' }
+
+test('with a base, Auto-commit covers commits and merges on the base', async ($, on) => {
+  fakeRepo(on, BASED, 'dev')
+  expect((await check($, 'git commit -m x')).decision).toBe('allow')
+  expect((await check($, 'git merge --no-ff q/6-x')).decision).toBe('allow')
+})
+
+test('with a base, a commit or merge on the default branch asks', async ($, on) => {
+  fakeRepo(on, BASED, 'main')
+  const r = await check($, 'git commit -m x')
+  expect(r.decision).toBe('ask')
+  expect(r.reason).toContain('base branch dev')
+  expect((await check($, 'git status')).decision).toBe('allow')
+})
+
+test('with a base, a merge after a checkout of main asks', async ($, on) => {
+  fakeRepo(on, BASED, 'dev')
+  expect((await check($, 'git checkout main && git merge --no-ff dev')).decision).toBe('ask')
+  expect((await check($, 'cd .. && git commit -m x')).decision).toBe('ask')
+})
+
+test('with a base, a checkout that restores a file or tracks a remote asks', async ($, on) => {
+  fakeRepo(on, BASED, 'main')
+  expect((await check($, 'git checkout README.md && git commit -am x')).decision).toBe('ask')
+  expect((await check($, 'git checkout --track origin/main && git merge dev')).decision).toBe('ask')
+})
+
+test('a Base that is the default branch itself is no base', async ($, on) => {
+  fakeRepo(on, { 'queue-a.md': '**Auto-commit.** on\n\n**Base.** main\n' }, 'main')
+  expect((await check($, 'git commit -m x')).decision).toBe('allow')
+})
+
+test('the base check reads HEAD in the session\'s own folder', async ($, on) => {
+  const cwds: (string | undefined)[] = []
+  const out = (ok: boolean, stdout = '') => ({ value: { exitCode: ok ? 0 : 1, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+  fake(on, BASED, { run: (argv, cwd) => {
+    cwds.push(cwd)
+    return argv.join(' ').endsWith('--short HEAD') ? out(true, 'main\n') : out(true, 'origin/main\n')
+  } })
+  on('session.cwd', () => ({ value: '/repo/.claude/worktrees/6-x' }))
+  expect((await check($, 'git commit -m x')).decision).toBe('ask')
+  expect(new Set(cwds)).toEqual(new Set(['/repo/.claude/worktrees/6-x']))
+})
+
+test('with a base, an unknown default branch or a detached HEAD asks', async ($, on) => {
+  fakeRepo(on, BASED, 'dev', { noRemote: true, both: true })
+  expect((await check($, 'git commit -m x')).decision).toBe('ask')
+})
+
+test('with a base and no remote, the one of main and master that exists is the default', async ($, on) => {
+  fakeRepo(on, BASED, 'dev', { noRemote: true })
+  expect((await check($, 'git commit -m x')).decision).toBe('allow')
+})
+
+test('with a base, the user approving the commit answers the dialog', async ($, on) => {
+  fakeRepo(on, BASED, 'main')
+  await say($, 'commit')
+  expect((await check($, 'git checkout main && git merge --no-ff dev')).decision).toBe('allow')
+})
+
+test('with a base, a detached HEAD asks', async ($, on) => {
+  fakeRepo(on, BASED, undefined)
+  expect((await check($, 'git commit -m x')).decision).toBe('ask')
 })
 
 // --- The user's own approval -----------------------------------------------
