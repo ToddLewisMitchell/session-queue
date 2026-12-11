@@ -17,8 +17,13 @@ const HEAD = 2048
 const HEAD_FROM = 32_768
 // A queue that runs after another has a line starting "Waits for
 // `queue-<name>.md`" under its title (markup such as `**` or `> ` allowed). It
-// isn't active while that queue is open.
-const WAITS = /^[>*_\s]*Waits for[*_]*\s+`?queue-([^`\s]+?)\.md\b/im
+// isn't active while that queue is open. With a row id after the name
+// (`Waits for queue-<name>.md <id>: starts when it's DONE.`), it waits only
+// for that row (topic scripdex-findings/cross-queue-deps.md, 2026-12-11). The
+// id has a digit (`ROW_ID`) and ends at a `:`, `,`, `;`, or the line's end, so
+// "Waits for queue-a.md until ..." or "... first: ..." still waits for the
+// whole queue.
+const WAITS = /^[>*_\s]*Waits for[*_]*\s+`?queue-([^`\s]+?)\.md\b`?(?:[ \t]+(?:row[ \t]+)?`?((?=[\w.-]*\d)[\w-]+(?:\.[\w-]+)*)`?(?=[ \t]*[:,;]|[ \t]*\.?[ \t]*\r?$))?/im
 // A queue set aside while the user works in another has a line starting
 // "Paused <date>: <why>." under its title (`/queue-pause`, or the skill's offer
 // on switching queues). The capital P, and a date or a colon after it, keep a
@@ -114,8 +119,10 @@ export type Queue = {
   notify: boolean
   // Auto-advance's weekly percentage when it's on (advance.ts).
   autoAdvance: number | undefined
-  // The queue this one waits for (its name), when it has a Waits line.
+  // The queue this one waits for (its name), when it has a Waits line, and
+  // the row of that queue it waits for, when the line names one.
   waitsFor: string | undefined
+  waitsForRow: string | undefined
   // Its Paused line's date and reason, when it has one.
   paused: { date: string | undefined; why: string } | undefined
 }
@@ -188,6 +195,11 @@ async function queueEntries($: EngineInterface) {
   return enclosing ? listed($, enclosing) : undefined
 }
 
+function waitsOf(text: string) {
+  const m = WAITS.exec(text)
+  return { waitsFor: m?.[1], waitsForRow: m?.[2] }
+}
+
 export function parseQueue(name: string, dir: string, text: string): Queue {
   const set = readSetting(text, 'Parallels')
   return {
@@ -200,9 +212,16 @@ export function parseQueue(name: string, dir: string, text: string): Queue {
     clear: clearOn(settingValue(text, 'Clear')),
     notify: settingValue(text, 'Notify') === 'on',
     autoAdvance: advancePercent(text),
-    waitsFor: WAITS.exec(text)?.[1],
+    ...waitsOf(text),
     paused: pausedOf(text),
   }
+}
+
+// Every queue file's name, closed queues too (`waitProblems`), or undefined
+// when there's no queue folder.
+export async function queueNames($: EngineInterface) {
+  const found = await queueEntries($)
+  return found?.entries.flatMap(e => (e.kind === 'file' ? (QUEUE.exec(e.name)?.[1] ?? []) : []))
 }
 
 export async function openQueues($: EngineInterface) {
@@ -232,9 +251,14 @@ export async function openQueues($: EngineInterface) {
 
 const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 
-// The open queue `q` waits for, if any.
-export const waitedFor = (q: Queue, queues: Queue[]) =>
-  q.waitsFor === undefined ? undefined : queues.find(o => o !== q && sameName(o.name, q.waitsFor!))
+// The open queue `q` waits for, if any: the one its Waits line names, while
+// that queue is open and, for a line naming a row, the row is open there.
+export function waitedFor(q: Queue, queues: Queue[]) {
+  if (q.waitsFor === undefined) return undefined
+  const o = queues.find(o => o !== q && sameName(o.name, q.waitsFor!))
+  if (!o || q.waitsForRow === undefined) return o
+  return holding(queues, { queue: o.name, id: q.waitsForRow }) ? o : undefined
+}
 
 // Whether `q` waits for a queue that's still open. A queue in a loop of Waits
 // lines doesn't wait, so the loop isn't hidden.
@@ -355,12 +379,69 @@ const FINISHED = /^(?:DONE|DROPPED)\b/i
 const HELD = /^TODO\s*\((?:placement not decided|folded into)/i
 const RUNNABLE = /^(?:TODO|PAUSED)\b/i
 
-// The row ids a `TODO (after X)` status names: every id after "after", up to a
-// `;`, the word "before", or the closing parenthesis (also words such as
-// "and", which match no row). Empty for any other status.
+// What a `TODO (after X)` status names: everything after "after", up to a
+// `;`, the word "before", or the closing parenthesis.
+const afterPart = (status: string) => /^TODO\s*\(after\b([^);]*?)(?:\bbefore\b|[;)])/i.exec(status)?.[1]
+
+// A row of another queue named in it: `queue-<name> <id>` (`.md` and backticks
+// allowed), as in `TODO (after R7 and queue-cross-platform X7)` (topic
+// scripdex-findings/cross-queue-deps.md, 2026-12-11). The id has a digit, as
+// every row id does in practice (`1`, `2b`, `R3`), so a word such as "and"
+// after a queue's name isn't taken for one.
+const OTHER_ROW = /(?<![\w-])`?queue-([^`\s]+?)(?:\.md)?`?[ \t]+(?:row[ \t]+)?`?((?=[\w.-]*\d)[\w-]+(?:\.[\w-]+)*)`?/gi
+
+// A wait on a row of another queue.
+export type RowWait = { queue: string; id: string }
+
+// The row ids of this queue a `TODO (after X)` status names: every id in its
+// after part (also words such as "and", which match no row), other queues'
+// rows left out. Empty for any other status.
 export function afterIds(status: string) {
-  const after = /^TODO\s*\(after\b([^);]*?)(?:\bbefore\b|[;)])/i.exec(status)?.[1]
-  return after === undefined ? [] : (after.match(/[\w.-]+/g) ?? [])
+  const after = afterPart(status)
+  return after === undefined ? [] : (after.replace(OTHER_ROW, ' ').match(/[\w.-]+/g) ?? [])
+}
+
+// The rows of other queues a `TODO (after X)` status names.
+export function afterOthers(status: string): RowWait[] {
+  const after = afterPart(status)
+  return after === undefined ? [] : [...after.matchAll(OTHER_ROW)].map(m => ({ queue: m[1]!, id: m[2]! }))
+}
+
+// Where a wait on another queue's row stands: `open` (it holds: the queue is
+// open and the row there isn't DONE or DROPPED, `status` its Status), `done`
+// (the row is), `no-queue` (no open queue has the name: closed, which ends
+// the wait, or a typo), or `no-row` (the open queue has no such row). Only
+// `open` holds; the last two are for `/queue` and next-session to report
+// (`waitProblems`), so a typo never holds a row forever. Ids match without
+// regard to case.
+export function waitState(queues: readonly Queue[], w: RowWait): { state: 'open' | 'done' | 'no-queue' | 'no-row'; status?: string } {
+  const q = queues.find(o => sameName(o.name, w.queue))
+  if (!q) return { state: 'no-queue' }
+  const named = rows(q.text).filter(r => sameName(r.id, w.id))
+  if (named.length === 0) return { state: 'no-row' }
+  const open = named.find(isOpen)
+  return open ? { state: 'open', status: open.status } : { state: 'done' }
+}
+
+const holding = (queues: readonly Queue[], w: RowWait) => waitState(queues, w).state === 'open'
+
+// The waits in `q` that hold nothing because their queue or row can't be
+// found, as sentences for `/queue` and next-session's attached context.
+// `names`: every queue file's name, closed ones too, so a closed queue (whose
+// rows are finished or rolled over) isn't reported; without it, a queue that
+// isn't open is reported as not open.
+export function waitProblems(q: Queue, queues: readonly Queue[], names?: readonly string[]): string[] {
+  const waits: { where: string; w: RowWait }[] = rows(q.text)
+    .filter(r => isOpen(r))
+    .flatMap(r => afterOthers(r.status).map(w => ({ where: `Row ${r.id}`, w })))
+  if (q.waitsFor !== undefined && q.waitsForRow !== undefined) waits.unshift({ where: 'Its Waits line', w: { queue: q.waitsFor, id: q.waitsForRow } })
+  return waits.flatMap(({ where, w }) => {
+    const s = waitState(queues, w).state
+    if (s === 'no-row') return [`${where} waits for row ${w.id} of queue ${w.queue}, which has no such row, so it doesn't wait`]
+    if (s !== 'no-queue') return []
+    if (names === undefined) return [`${where} waits for queue ${w.queue}, which isn't open, so it doesn't wait`]
+    return names.some(n => sameName(n, w.queue)) ? [] : [`${where} waits for queue ${w.queue}, which doesn't exist, so it doesn't wait`]
+  })
 }
 
 export const isOpen = (r: Row) => !FINISHED.test(r.status)
@@ -368,19 +449,21 @@ export const isOpen = (r: Row) => !FINISHED.test(r.status)
 // The row `next-session` would most likely run: the first TODO or PAUSED row,
 // in table order, that isn't held or folded, isn't `after` a row still open
 // (every row id named after "after", up to a `;`, the word "before" or the
-// closing parenthesis, counts), and isn't `last` while
+// closing parenthesis, counts; a row of another queue in `queues` too, while
+// it isn't DONE or DROPPED), and isn't `last` while
 // another row is open. Held and folded rows don't count as open here, since
 // they don't run as they stand. Picking exactly is the skill's judgment
 // (claims, a PAUSED blocker), so this only guesses.
-export const nextRow = (text: string) => nextRowOf(rows(text))
+export const nextRow = (text: string, queues: readonly Queue[] = []) => nextRowOf(rows(text), queues)
 
 // The same, from rows already parsed: the row returned is one of `all`, so a
 // caller can tell it by identity even when two rows share an id.
-export function nextRowOf(all: Row[]): Row | undefined {
+export function nextRowOf(all: Row[], queues: readonly Queue[] = []): Row | undefined {
   const open = new Set(all.filter(r => isOpen(r) && !HELD.test(r.status)).map(r => r.id))
   return all.find(r => {
     if (!RUNNABLE.test(r.status) || HELD.test(r.status)) return false
     if (afterIds(r.status).some(id => id !== r.id && open.has(id))) return false
+    if (afterOthers(r.status).some(w => holding(queues, w))) return false
     if (/^TODO\s*\(last\)/i.test(r.status) && [...open].some(id => id !== r.id)) return false
     return true
   })

@@ -19,7 +19,7 @@ export function paneQueues(open: Queue[]): PaneQueue[] {
   return activeQueues(open).map(q => {
     const all = rows(q.text)
     // By identity, so a second row with the same id isn't marked too.
-    const next = nextRowOf(all)
+    const next = nextRowOf(all, open)
     return {
       name: q.name,
       rows: all

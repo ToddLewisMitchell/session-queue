@@ -2,7 +2,7 @@
 
 <Successor to `queue-<previous>.md` (closed <date>, a record only).> `next-session` runs from this file.
 
-<Waits for queue-<other>.md: starts when it closes.>
+<Waits for queue-<other>.md: starts when it closes. | Waits for queue-<other>.md <id>: starts when it's DONE.>
 
 <Re-opened <date>: <why>.>
 

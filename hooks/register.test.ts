@@ -325,6 +325,22 @@ test('next-session says when the queue file is past its size limit', async ($, o
   expect(text).toContain('NEXT TOPIC')
 })
 
+test("next-session attaches the topic of a row past another queue's waited-for row, and reports a bad wait", async ($, on) => {
+  const queue = TABLE([
+    '| 1 | Held | `d/held.md` | TODO (after queue-other X7) | opus |',
+    '| 2 | Next | `d/next.md` | TODO (after queue-other X9) | opus |',
+  ])
+  const other = TABLE(['| X7 | Seven | `o/7.md` | TODO | opus |'])
+  const files = { 'queue-demo.md': queue, 'queue-other.md': other, 'held.md': 'HELD TOPIC', 'next.md': 'NEXT TOPIC' }
+  const { clock, context } = fakeSession(on, files, { messages: 0 })
+  await typed($, 'next-session demo')
+  await clock.settle()
+  const text = context[0]?.join('\n') ?? ''
+  expect(text).toContain('NEXT TOPIC')
+  expect(text).not.toContain('HELD TOPIC')
+  expect(text).toContain("queue-demo.md: Row 2 waits for row X9 of queue other, which has no such row, so it doesn't wait; tell the user")
+})
+
 test('a queue file too long to attach still gets its size warning', async ($, on) => {
   const queue = TABLE(['| 1 | Next | `d/next.md` | TODO | opus |']) + `\n${'note '.repeat(20_000)}\n`
   const { clock, context } = fakeSession(on, { 'queue-demo.md': queue, 'next.md': 'NEXT TOPIC' }, { messages: 0 })

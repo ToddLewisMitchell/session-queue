@@ -5,6 +5,7 @@ import {
   activeQueues,
   advancePercent,
   afterIds,
+  afterOthers,
   DEFAULT_PERCENT,
   isOpen,
   isUnbuilt,
@@ -21,7 +22,10 @@ import {
   rows,
   runnableQueues,
   oversize,
+  queueNames,
   userTests,
+  waitProblems,
+  waitState,
   withoutPaused,
   type Queue,
   type Row,
@@ -317,20 +321,37 @@ export async function oneQueue(queues: Queue[], named: string | undefined, ask?:
   return oneQueue(queues, answer)
 }
 
+// A Status as `/queue` names a waited-for row by: its first word or two.
+const statusWord = (status: string | undefined) => /^(?:IN PROGRESS|\S+)/i.exec(status ?? '')?.[0] ?? 'open'
+
 // The `/queue` view of one queue; `waitsFor`, the open queue it waits for.
 // `aside`: the queue isn't active (paused), so a bare next-session doesn't run it.
-export function view(q: Queue, waitsFor?: Queue, aside = false) {
+// `queues`, the open queues, and `names`, every queue file's name, for waits
+// on another queue's row: each open one is named with its Status, and one that
+// can't be found is reported (`waitProblems`).
+export function view(q: Queue, waitsFor?: Queue, aside = false, queues: readonly Queue[] = [], names?: readonly string[]) {
   const open = rows(q.text).filter(isOpen)
-  const next = nextRow(q.text)
+  const next = nextRow(q.text, queues)
   const lines = [`Queue ${q.name} · ${summary(settingsOf(q))}`]
   if (q.paused)
     lines.push(
       `Paused${q.paused.date ? ` ${q.paused.date}` : ''}${q.paused.why ? `: ${q.paused.why}` : ''}; next-session ${q.name} or /queue-resume ${q.name} resumes it`,
     )
-  if (waitsFor) lines.push(`Waits for queue ${waitsFor.name}: next-session runs it once that queue closes`)
+  if (waitsFor && q.waitsForRow !== undefined) {
+    const { status } = waitState(queues, { queue: waitsFor.name, id: q.waitsForRow })
+    lines.push(`Waits for row ${q.waitsForRow} of queue ${waitsFor.name} (${statusWord(status)}): next-session runs it once that row is DONE or DROPPED`)
+  } else if (waitsFor) lines.push(`Waits for queue ${waitsFor.name}: next-session runs it once that queue closes`)
   else lines.push(next ? `next-session${aside ? ` ${q.name}` : ''} runs ${next.id} (${next.session}) on ${next.model || 'the current model'}` : 'next-session: no runnable row')
   if (open.length === 0) lines.push('No open rows.')
-  else for (const r of open) lines.push(`  ${r.id}  ${r.session}: ${r.status}`)
+  else
+    for (const r of open) {
+      const held = afterOthers(r.status).flatMap(w => {
+        const s = waitState(queues, w)
+        return s.state === 'open' ? [`${w.queue} ${w.id} (${statusWord(s.status)})`] : []
+      })
+      lines.push(`  ${r.id}  ${r.session}: ${r.status}${held.length > 0 ? `; waits for ${list(held)}` : ''}`)
+    }
+  for (const p of waitProblems(q, queues, names)) lines.push(p)
   const tests = userTests(q.text)
   if (tests.length > 0) lines.push(`User tests to run (${tests.length}):`, ...tests.map(t => `  - ${t}`))
   const over = oversize(q.text)
@@ -518,15 +539,18 @@ export function commands(on: On) {
 
   on('command.run', { command: 'queue' }, async ($, e) => {
     const queues = await openQueues($)
+    const names = await queueNames($).catch(() => undefined)
     const named = e.args.trim() || undefined
     // Unnamed, every open queue: the active ones first, then any waiting ones.
     const active = activeQueues(queues)
     const picked = named === undefined ? [...active, ...queues.filter(q => !active.includes(q))] : pickQueues(queues, named)
     if (picked.length === 0) {
       const r = await oneQueue(queues, named)
-      return { text: typeof r === 'string' ? r : view(r) }
+      return { text: typeof r === 'string' ? r : view(r, undefined, false, queues, names) }
     }
-    return { text: picked.map(q => view(q, active.includes(q) ? undefined : waitedFor(q, queues), !active.includes(q))).join('\n\n') }
+    return {
+      text: picked.map(q => view(q, active.includes(q) ? undefined : waitedFor(q, queues), !active.includes(q), queues, names)).join('\n\n'),
+    }
   })
 
   on('command.run', { command: 'queue-remove' }, async ($, e) => {

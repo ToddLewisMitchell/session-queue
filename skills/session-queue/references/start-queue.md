@@ -11,7 +11,7 @@ Where the host has a multiple-choice tool (e.g. `AskUserQuestion`), use it for e
 1. **An open queue already exists?** (Skip on a roll-over.) Name it and its open rows, and ask, unless the user already said (e.g. "a queue I'll start after this one"):
    - ★ **add to it** (workflow 2), when the goal matches. Risk: low.
    - **close it and roll over** (workflow 5). Risk: low.
-   - **start one that runs after it:** the new queue gets the `Waits for` line (`SKILL.md`, **Files**), so `next-session` keeps running the open one until it closes. Risk: low.
+   - **start one that runs after it:** the new queue gets the `Waits for` line (`SKILL.md`, **Files**), so `next-session` keeps running the open one until it closes (or, with a row id, until that row is DONE). Risk: low.
    - **start a second queue alongside:** both active, so a bare `next-session` asks which until one is paused (`/queue-pause`). Risk: medium, because the overlap check (workflow 4) only compares rows within one queue.
    Rows the user wants in the new queue move there (workflow 2, **Moving**).
 2. **Goal and name.** Wait for the answer. With the tool, offer up to three goals inferred from the repo (its name, README, recent commits, open issues), each with a queue name; the user can type their own. With nothing to infer from, ask in plain text. Names are lowercase and hyphenated (`bug-fixes`). Never overwrite an existing `queue-<name>.md`.

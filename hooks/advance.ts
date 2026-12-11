@@ -73,8 +73,16 @@ export type Decision = { advance: Row; resetAt?: number } | { stop: string } | u
 
 // Whether queue `q`, with the DONE rows `before` it had when this
 // conversation's `next-session` was sent, goes on to its next row now. Undefined: nothing to do or say (no
-// row finished, or auto-advance is off).
-export function decide(q: Queue, before: readonly string[] | undefined, limits: readonly SessionRateLimit[], model: string, now = Date.now()): Decision {
+// row finished, or auto-advance is off). `queues`: the open queues, for a row
+// that waits for a row of another queue.
+export function decide(
+  q: Queue,
+  before: readonly string[] | undefined,
+  limits: readonly SessionRateLimit[],
+  model: string,
+  now = Date.now(),
+  queues: readonly Queue[] = [q],
+): Decision {
   const percent = q.autoAdvance
   if (percent === undefined || before === undefined) return undefined
   if (!doneIds(q.text).some(id => !before.includes(id))) return undefined
@@ -87,7 +95,7 @@ export function decide(q: Queue, before: readonly string[] | undefined, limits: 
         ? `${running.id} (${short(running.session)}) waits for your test results`
         : `${running.id} is still in progress`,
     }
-  const next = nextRowOf(all)
+  const next = nextRowOf(all, queues)
   if (!next) return { stop: 'no session left to run' }
   const name = `${next.id} (${short(next.session)})`
   if (/^PAUSED\b/i.test(next.status)) return { stop: `${name} is paused; resume it yourself` }
@@ -158,7 +166,7 @@ export async function afterTurn($: EngineInterface, submit: (text: string) => Pr
   const stops: string[] = []
   let go: { q: Queue; row: Row; d: NonNullable<Decision> } | undefined
   for (const q of on) {
-    const d = decide(q, before[q.name], usage?.rateLimits ?? [], model, await $.clock.now())
+    const d = decide(q, before[q.name], usage?.rateLimits ?? [], model, await $.clock.now(), open)
     if (d && 'advance' in d) {
       go = { q, row: d.advance, d }
       break
@@ -204,9 +212,10 @@ async function fire($: EngineInterface, mine: NonNullable<typeof pending>, submi
   try {
     const box = await $.prompt.read().catch(() => ({ text: '' }))
     if (box.text.trim() !== '') return stop('session-queue: auto-advance cancelled (the prompt box has text).')
-    const q = (await openQueues($)).find(o => o.name === mine.queue)
+    const open = await openQueues($)
+    const q = open.find(o => o.name === mine.queue)
     const [usage, model] = await Promise.all([$.session.usage().catch(() => undefined), $.session.model().catch(() => '')])
-    const d = q ? decide(q, mine.before, usage?.rateLimits ?? [], model, await $.clock.now()) : undefined
+    const d = q ? decide(q, mine.before, usage?.rateLimits ?? [], model, await $.clock.now(), open) : undefined
     if (!d || !('advance' in d) || d.advance.id !== mine.row)
       return stop(`session-queue: auto-advance cancelled (${d && 'stop' in d ? d.stop : 'the queue changed'}).`)
     // The five-hour window is nearly full: look again later, with no cap (it

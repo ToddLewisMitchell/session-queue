@@ -1,5 +1,5 @@
 import type { EngineInterface } from 'claude-code'
-import { insideQueueFolder, nextRow, openQueues, oversize, pickQueues, type Queue } from './queues'
+import { insideQueueFolder, nextRow, openQueues, oversize, pickQueues, queueNames, waitProblems, type Queue } from './queues'
 
 // The context attached to a `next-session` prompt, so the session starts with
 // the queue file and the likely next row's topic file already in hand instead
@@ -13,15 +13,16 @@ import { insideQueueFolder, nextRow, openQueues, oversize, pickQueues, type Queu
 // whole attachment under that.
 const LIMIT = 90_000
 
-// The topic file (relative to the queue folder) of the likely next row.
-export function nextTopic(text: string): string | undefined {
-  return insideQueueFolder(nextRow(text)?.topic)
+// The topic file (relative to the queue folder) of the likely next row;
+// `queues`, the open queues, for a row that waits for another queue's row.
+export function nextTopic(text: string, queues: readonly Queue[] = []): string | undefined {
+  return insideQueueFolder(nextRow(text, queues)?.topic)
 }
 
 const block = (path: string, body: string) => `<file path="${path}">\n${body.trimEnd()}\n</file>`
 
-async function topicBlock($: EngineInterface, q: Queue) {
-  const topic = nextTopic(q.text)
+async function topicBlock($: EngineInterface, q: Queue, queues: readonly Queue[]) {
+  const topic = nextTopic(q.text, queues)
   if (!topic) return undefined
   try {
     return block(`${q.dir}/${topic}`, await $.fs.read(`${q.dir}/${topic}`))
@@ -81,7 +82,8 @@ export async function queueContext(
 }
 
 async function attachedFiles($: EngineInterface, named: string | undefined) {
-  const picked = pickQueues(await openQueues($), named)
+  const open = await openQueues($)
+  const picked = pickQueues(open, named)
   if (picked.length === 0) return undefined
   const queueFiles = picked.map(q => block(`${q.dir}/queue-${q.name}.md`, q.text))
   const plural = picked.length > 1 ? 'files' : 'file'
@@ -90,12 +92,18 @@ async function attachedFiles($: EngineInterface, named: string | undefined) {
     const why = oversize(q.text)
     return why ? [`queue-${q.name}.md is ${why}: offer the user a roll-over (workflow 5) this session.`] : []
   })
-  const warn = over.length > 0 ? ` ${over.join(' ')}` : ''
+  // A wait on another queue's row that can't be found holds nothing: said
+  // too, for the session to raise with the user.
+  const names = await queueNames($).catch(() => undefined)
+  const waits = picked.flatMap(q =>
+    waitProblems(q, open, names).map(p => `queue-${q.name}.md: ${p}; tell the user, since the name may be a typo.`),
+  )
+  const warn = [...over, ...waits].map(w => ` ${w}`).join('')
   const text = (what: string, files: string[]) =>
     `session-queue attached ${what}, read as this prompt was sent. ${NOTE}${warn}\n\n${files.join('\n\n')}`
   // With several active queues and none named, the skill asks which to run, so
   // attach only the queue files. With one, its next topic file too, while it fits.
-  const topic = picked.length === 1 ? await topicBlock($, picked[0]!) : undefined
+  const topic = picked.length === 1 ? await topicBlock($, picked[0]!, open) : undefined
   if (topic) {
     const both = text('the open queue file and the topic file of its first TODO or PAUSED row', [...queueFiles, topic])
     if (both.length <= LIMIT) return both

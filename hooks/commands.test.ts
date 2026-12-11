@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 import { addPaused, oneQueue, pausedWhy, removeRow, SETTINGS, setLine, withPausedClaims } from './commands'
-import { activeQueues, isUnbuilt, nextRow, oversize, parseQueue, pausedOf, userTests, utf8Bytes } from './queues'
+import { activeQueues, afterIds, afterOthers, isUnbuilt, nextRow, oversize, parseQueue, pausedOf, userTests, utf8Bytes, waitProblems } from './queues'
 
 // A fake queues/ folder the commands read and write, and the status lines and
 // commands the plugin registers.
@@ -272,6 +272,77 @@ test('a queue whose predecessor closed, or that waits in a loop, is active', asy
 test('a Waits line in bold or a quote still counts', () => {
   for (const line of ['**Waits for** `queue-a.md`: starts when it closes.', '> Waits for queue-a.md.', 'Waits for `queue-v1.2.md`.'])
     expect(parseQueue('later', 'queues', `# Later\n\n${line}\n`).waitsFor).toBe(line.includes('v1.2') ? 'v1.2' : 'a')
+})
+
+// --- A wait on a row of another queue (topic scripdex-findings/cross-queue-deps.md) ---
+
+test('a Waits line can name a row; words after the name are not one', () => {
+  const of = (line: string) => {
+    const q = parseQueue('later', 'queues', `# Later\n\n${line}\n`)
+    return [q.waitsFor, q.waitsForRow]
+  }
+  expect(of("Waits for queue-a.md X8: starts when it's DONE.")).toEqual(['a', 'X8'])
+  expect(of('**Waits for** `queue-v1.2.md` 2b.')).toEqual(['v1.2', '2b'])
+  expect(of('Waits for `queue-a.md` row R3, then starts.')).toEqual(['a', 'R3'])
+  expect(of('Waits for `queue-a.md`: starts when it closes.')).toEqual(['a', undefined])
+  expect(of('Waits for queue-a.md until X closes.')).toEqual(['a', undefined])
+  // A word with no digit isn't a row id: the line still waits for the whole queue.
+  expect(of('Waits for queue-a.md first: starts when it closes.')).toEqual(['a', undefined])
+  expect(of('Waits for queue-a.md too.')).toEqual(['a', undefined])
+})
+
+test("an after status splits this queue's ids from another queue's rows", () => {
+  expect(afterIds('TODO (after R7 and queue-cross-platform X7)')).toEqual(['R7', 'and'])
+  expect(afterOthers('TODO (after R7 and queue-cross-platform X7)')).toEqual([{ queue: 'cross-platform', id: 'X7' }])
+  expect(afterOthers('TODO (after `queue-v1.2.md` 3, 4; queue-b 9 is related)')).toEqual([{ queue: 'v1.2', id: '3' }])
+  expect(afterIds('TODO (after `queue-v1.2.md` 3, 4; queue-b 9 is related)')).toEqual(['4'])
+  expect(afterOthers('TODO (after 2)')).toEqual([])
+  expect(afterOthers('TODO (after queue-a and 3)')).toEqual([])
+})
+
+const table = (rows: string[]) => ['| # | Session | Topic file | Status | Model |', '|---|---|---|---|---|', ...rows].join('\n') + '\n'
+const OTHER = (status: string) => parseQueue('other', 'queues', `# Other\n\n${table([`| X7 | Seven | \`o/7.md\` | ${status} | |`])}`)
+const MINE = table(['| 1 | One | `m/1.md` | TODO (after queue-other x7) | |', '| 2 | Two | `m/2.md` | TODO | |'])
+
+test("nextRow waits for another queue's row until it's DONE or DROPPED", () => {
+  expect(nextRow(MINE, [OTHER('TODO')])?.id).toBe('2')
+  expect(nextRow(MINE, [OTHER('IN PROGRESS 2026-12-11 (building; s)')])?.id).toBe('2')
+  expect(nextRow(MINE, [OTHER('**DONE 2026-12-11** (committed a)')])?.id).toBe('1')
+  expect(nextRow(MINE, [OTHER('DROPPED 2026-12-11 (no)')])?.id).toBe('1')
+  // A closed or unknown queue, or an unknown row, holds nothing.
+  expect(nextRow(MINE, [])?.id).toBe('1')
+  expect(nextRow(MINE.replace('x7', 'X9'), [OTHER('TODO')])?.id).toBe('1')
+})
+
+test("a queue waiting for a row is active once that row is DONE", () => {
+  const later = (row: string) => parseQueue('later', 'queues', `# Later\n\nWaits for queue-a.md ${row}: starts when it's DONE.\n\n${table(['| 1 | One | `l/1.md` | TODO | |'])}`)
+  const a = parseQueue('a', 'queues', QUEUE)
+  expect(activeQueues([a, later('4')]).map(q => q.name)).toEqual(['a'])
+  expect(activeQueues([a, later('1')]).map(q => q.name)).toEqual(['a', 'later'])
+  expect(activeQueues([a, later('6')]).map(q => q.name)).toEqual(['a', 'later']) // DROPPED
+  expect(activeQueues([a, later('99')]).map(q => q.name)).toEqual(['a', 'later']) // no such row
+})
+
+test('waitProblems reports an unknown queue or row, not a closed queue', () => {
+  const q = parseQueue('mine', 'queues', `# Mine\n\nWaits for queue-gone.md 3: starts when it's DONE.\n\n${MINE.replace('| TODO |', '| TODO (after queue-old 5, queue-other X9) |')}`)
+  const open = [q, OTHER('TODO')]
+  expect(waitProblems(q, open, ['mine', 'other', 'old'])).toEqual([
+    "Its Waits line waits for queue gone, which doesn't exist, so it doesn't wait",
+    "Row 2 waits for row X9 of queue other, which has no such row, so it doesn't wait",
+  ])
+  expect(waitProblems(q, open)).toContain("Row 2 waits for queue old, which isn't open, so it doesn't wait")
+})
+
+test('/queue names the row a queue or row waits for, and reports a bad name', async ($, on) => {
+  const later = `# Later\n\nWaits for \`queue-a.md\` 4: starts when it's DONE.\n\n${table([
+    '| 1 | One | `l/1.md` | TODO (after queue-a 3 and queue-a 44) | |',
+    '| 2 | Two | `l/2.md` | TODO | |',
+  ])}`
+  fakeFolder(on, { 'queue-a.md': QUEUE, 'queue-later.md': later })
+  const text = (await run($, 'queue')).text
+  expect(text).toContain('Waits for row 4 of queue a (TODO): next-session runs it once that row is DONE or DROPPED')
+  expect(text).toContain('  1  One: TODO (after queue-a 3 and queue-a 44); waits for a 3 (TODO)')
+  expect(text).toContain("Row 1 waits for row 44 of queue a, which has no such row, so it doesn't wait")
 })
 
 test('the commands describe what they choose', async ($, on) => {
