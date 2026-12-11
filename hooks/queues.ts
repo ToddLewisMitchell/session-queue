@@ -61,7 +61,8 @@ export function settingValue(text: string, name: string): string | undefined {
 // Settings lines renamed since older queues were written: each new name's
 // older one, and the new value each older value reads as, on either line (a
 // copied `**Auto-commit.** auto` is on). A queue keeps its older line until the
-// setting is changed (`setLine` in commands.ts).
+// setting is changed (`setLine` in commands.ts) or the next `next-session`
+// renames it (SKILL.md, workflow 3, step 1).
 export const RENAMED: Record<string, { from: string; values: Record<string, string> }> = {
   // Parallels `ask` (and Pace `balanced`) is gone: its offers were unreliable.
   Parallels: { from: 'Pace', values: { economy: 'off', balanced: 'off', speed: 'auto', ask: 'off' } },
