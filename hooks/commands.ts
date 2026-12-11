@@ -20,14 +20,16 @@ import {
   insideQueueFolder,
   rows,
   runnableQueues,
+  userTests,
   withoutPaused,
   type Queue,
   type Row,
 } from './queues'
 
 // Slash commands that read or change the queue file with no model turn:
-// - `/queue [name]`: the open rows, what `next-session` runs next, and the
-//   settings (SKILL.md, workflow 6, without its ListAgents check).
+// - `/queue [name]`: the open rows, what `next-session` runs next, the open
+//   user tests, and the settings (SKILL.md, workflow 6, without its
+//   ListAgents check).
 // - `/queue-<setting> <value> [name]`: one settings line, rewritten in the
 //   template's form with today's date, keeping the old line's own notes after
 //   `(chosen <date>;` (a targeted line replacement, Principle 6). A missing
@@ -328,6 +330,8 @@ export function view(q: Queue, waitsFor?: Queue, aside = false) {
   else lines.push(next ? `next-session${aside ? ` ${q.name}` : ''} runs ${next.id} (${next.session}) on ${next.model || 'the current model'}` : 'next-session: no runnable row')
   if (open.length === 0) lines.push('No open rows.')
   else for (const r of open) lines.push(`  ${r.id}  ${r.session}: ${r.status}`)
+  const tests = userTests(q.text)
+  if (tests.length > 0) lines.push(`User tests to run (${tests.length}):`, ...tests.map(t => `  - ${t}`))
   return lines.join('\n')
 }
 

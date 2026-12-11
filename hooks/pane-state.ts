@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import type { PaneQueue } from '../types'
-import { activeQueues, isOpen, nextRowOf, rows, type Queue } from './queues'
+import { activeQueues, isOpen, nextRowOf, rows, userTests, type Queue } from './queues'
 
 // What the queue pane (pane.tsx) draws, kept in `$.state`: written by `refresh`
 // in status.ts, read by the pane. A file of its own so status.ts and pane.tsx
@@ -11,7 +11,7 @@ import { activeQueues, isOpen, nextRowOf, rows, type Queue } from './queues'
 export const PANE = 'session-queue'
 // Change the tag when PaneQueue's fields change: a reload keeps what the old
 // code stored, and the tag declines it.
-const queues = atom({ plugin: 'session-queue', key: 'queues' } as const, [], { shape: 'queues-2' })
+const queues = atom({ plugin: 'session-queue', key: 'queues' } as const, [], { shape: 'queues-3' })
 
 // The pane's rows for the active queues (a queue waiting for another doesn't
 // run yet, so it isn't shown).
@@ -25,6 +25,7 @@ export function paneQueues(open: Queue[]): PaneQueue[] {
       rows: all
         .filter(isOpen)
         .map(r => ({ id: r.id, session: r.session, status: r.status, isNext: r === next, isRunning: /^IN PROGRESS\b/i.test(r.status) })),
+      userTests: userTests(q.text),
     }
   })
 }

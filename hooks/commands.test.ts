@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 import { addPaused, oneQueue, pausedWhy, removeRow, SETTINGS, setLine, withPausedClaims } from './commands'
-import { activeQueues, isUnbuilt, nextRow, parseQueue, pausedOf } from './queues'
+import { activeQueues, isUnbuilt, nextRow, parseQueue, pausedOf, userTests } from './queues'
 
 // A fake queues/ folder the commands read and write, and the status lines and
 // commands the plugin registers.
@@ -600,4 +600,26 @@ test('/queue-pause on a waiting queue says it was already set aside', async ($, 
   expect((await run($, 'queue-pause', 'later')).text).toBe(
     "Queue later paused. It waits for queue a anyway, so unnamed commands didn't reach it before either. /queue-resume later resumes it.",
   )
+})
+
+test('userTests reads the unticked lines of the User tests section only', () => {
+  const text = [
+    '| 1 | First | `d/one.md` | **DONE 2026-12-01** (committed abc; ok; user test pending) | |',
+    '',
+    '## User tests',
+    '- [ ] 1 (First): open the report in Word for Windows; details in `d/one.md`',
+    '- [x] 0 (Zero): passed',
+    '* [ ] 2 (Second): check the ribbon\r',
+    '',
+    '## History',
+    '- [ ] not a test',
+  ].join('\n')
+  expect(userTests(text)).toEqual(['1 (First): open the report in Word for Windows; details in `d/one.md`', '2 (Second): check the ribbon'])
+  expect(userTests('- [ ] no section')).toEqual([])
+})
+
+test('/queue lists the open user tests', async ($, on) => {
+  fakeFolder(on, { 'queue-demo.md': `${QUEUE}\n## User tests\n- [ ] 1 (First): try it by hand\n` })
+  const { text } = await run($, 'queue')
+  expect(text).toContain('User tests to run (1):\n  - 1 (First): try it by hand')
 })

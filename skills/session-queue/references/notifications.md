@@ -5,6 +5,7 @@ Read this at the start of a session whose queue has **Notify** on. Workflow numb
 Send **one** notification each time a session stops and needs the user:
 - a session waits for its go-ahead or its discussion's decisions;
 - a commit or merge waits for approval;
+- a session waits for the user's test results (`waiting for user test`);
 - a parallel session is ready to merge;
 - a model switch is needed;
 - a blocker, or the session pauses (workflow 3, Stopping early).

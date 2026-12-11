@@ -3,7 +3,8 @@ import { PANE, paneQueuesNow } from './pane-state'
 import { refresh } from './status'
 
 // The live queue pane (`/queue-pane`): each active queue's open rows (id, name,
-// status), the running ones marked ● and the row `next-session` would run ▶.
+// status), the running ones marked ● and the row `next-session` would run ▶,
+// then the tests the user still has to run by hand.
 // The running row is in bold, else the next one, so the session at work stands
 // out over the one that comes after it. It opens only from the
 // command, never unasked. The rows sit in `$.state` (pane-state.ts), written by
@@ -44,10 +45,11 @@ export function pane(on: On) {
             const busy =
               running.length === 1 ? `running ${running[0]!.id} ${running[0]!.session}` : running.length > 1 ? `running ${running.map(r => r.id).join(', ')}` : ''
             const after = next ? (running.length > 0 ? `next ${next.id}` : `next ${next.id} ${next.session}`) : running.length > 0 ? '' : 'no runnable row'
+            const tests = q.userTests.length > 0 ? `${q.userTests.length} user test${q.userTests.length > 1 ? 's' : ''} to run` : ''
             return (
               <Text>
                 {many ? `${q.name}: ` : ''}
-                {[busy, after].filter(Boolean).join(' · ')}
+                {[busy, after, tests].filter(Boolean).join(' · ')}
               </Text>
             )
           })}
@@ -71,6 +73,10 @@ export function pane(on: On) {
                 </Text>
                 <Text dimColor>    {r.status}</Text>
               </Box>
+            ))}
+            {q.userTests.length > 0 && <Text bold>User tests to run</Text>}
+            {q.userTests.map(t => (
+              <Text dimColor>  - {t}</Text>
             ))}
           </Box>
           )

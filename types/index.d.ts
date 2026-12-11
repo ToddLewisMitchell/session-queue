@@ -4,8 +4,9 @@
 // One open row of a queue's session table, as the pane lists it: `isRunning`
 // for an IN PROGRESS row, `isNext` for the row next-session would run.
 export type PaneRow = { id: string; session: string; status: string; isNext: boolean; isRunning: boolean }
-// One active queue: its name and its open rows, in table order.
-export type PaneQueue = { name: string; rows: PaneRow[] }
+// One active queue: its name, its open rows in table order, and the tests the
+// user still has to run by hand (its `## User tests` section's unticked lines).
+export type PaneQueue = { name: string; rows: PaneRow[]; userTests: string[] }
 
 // One active queue's settings lines, as the footer and the pane show them.
 export type QueueSettings = {

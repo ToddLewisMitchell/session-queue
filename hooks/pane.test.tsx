@@ -178,3 +178,16 @@ test('a project with no queue of its own does not take a queue folder above it',
   expect((await ui.find({ type: 'Text' }))?.text).toBe('No open queue (queues/queue-<name>.md).')
   await ui.unmount()
 })
+
+test('the pane lists the open user tests, and the widget counts them', async ($, on) => {
+  fakeFolder(on, { 'queue-demo.md': `${QUEUE}\n## User tests\n- [ ] 1 (First): try it by hand\n` })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await ($ as any).command.run({ command: 'queue-pane', args: '' })
+  const ui = await $.ui.mount(PANE('terminal'))
+  expect((await ui.find({ type: 'Text', text: /User tests/ }))?.text).toBe('User tests to run')
+  expect((await ui.find({ type: 'Text', text: /try it/ }))?.text).toBe('  - 1 (First): try it by hand')
+  await ui.unmount()
+  const widget = await $.ui.mount(PANE('desktop', 'widget'))
+  expect((await widget.find({ type: 'Text', text: /next 2/ }))?.text).toBe('next 2 Second · 1 user test to run')
+  await widget.unmount()
+})

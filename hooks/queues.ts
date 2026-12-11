@@ -277,6 +277,20 @@ export function activeQueues(queues: Queue[]) {
 export const pickQueues = (queues: Queue[], named: string | undefined) =>
   named === undefined ? activeQueues(queues) : queues.filter(q => sameName(q.name, named))
 
+// The tests the user still has to run by hand (SKILL.md, Status): each
+// unticked `- [ ] <id> (<name>): <what to test>; ...` line of the queue
+// file's `## User tests` section, without its box. Empty with no section.
+export function userTests(text: string): string[] {
+  const head = /^##[ \t]+User tests[ \t]*\r?$/im.exec(text)
+  if (!head) return []
+  const rest = text.slice(head.index + head[0].length)
+  const section = rest.slice(0, /^## /m.exec(rest)?.index ?? rest.length)
+  return section
+    .split('\n')
+    .map(l => /^[ \t]*[-*][ \t]+\[ \][ \t]+(.*?)[ \t\r]*$/.exec(l)?.[1])
+    .filter((t): t is string => !!t)
+}
+
 // --- The session table ------------------------------------------------------
 
 // A session-table row: `| # | Session | Topic file | Status | Model |`. `\r`

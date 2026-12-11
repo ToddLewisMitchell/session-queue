@@ -81,7 +81,12 @@ export function decide(q: Queue, before: readonly string[] | undefined, limits: 
   if (!q.autoStart || !q.autoCommit || !q.clear) return { stop: 'Auto-start, Auto-commit, and Clear must be on' }
   const all = rows(q.text)
   const running = all.find(r => /^IN PROGRESS\b/i.test(r.status))
-  if (running) return { stop: `${running.id} is still in progress` }
+  if (running)
+    return {
+      stop: /\(\s*waiting for user test\b/i.test(running.status)
+        ? `${running.id} (${short(running.session)}) waits for your test results`
+        : `${running.id} is still in progress`,
+    }
   const next = nextRowOf(all)
   if (!next) return { stop: 'no session left to run' }
   const name = `${next.id} (${short(next.session)})`

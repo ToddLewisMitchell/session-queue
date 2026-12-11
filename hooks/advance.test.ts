@@ -339,3 +339,16 @@ test('/queue-autoadvance with Clear off says each value it set', async ($, on) =
   expect(r.text).toBe('Queue demo: Auto-advance set to on until 70% of the weekly usage limit. Also set Auto-start, Auto-commit, and Clear to on.')
   expect(files['queue-demo.md']).toMatch(/^\*\*Clear\.\*\* on: /m)
 })
+
+test('a row waiting for the user test stops it, saying so', () => {
+  const q = parseQueue(
+    'demo',
+    'queues',
+    queue([
+      '| 1 | First | `d/one.md` | **DONE 2026-11-20** (committed abc; ok) | |',
+      '| 2 | Kit build | `d/two.md` | IN PROGRESS 2026-11-21 (waiting for user test; s) | |',
+      '| 3 | Third | `d/three.md` | TODO | |',
+    ]),
+  )
+  expect(decide(q, [], [{ kind: 'seven_day', percentUsed: 10 } as any], 'opus')).toEqual({ stop: '2 (Kit build) waits for your test results' })
+})
