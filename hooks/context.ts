@@ -1,5 +1,5 @@
 import type { EngineInterface } from 'claude-code'
-import { insideQueueFolder, nextRow, openQueues, oversize, pickQueues, queueNames, waitProblems, type Queue } from './queues'
+import { insideQueueFolder, nextRow, openQueues, oversize, pickQueues, queueNames, waitProblems, withoutUserTests, type Queue } from './queues'
 
 // The context attached to a `next-session` prompt, so the session starts with
 // the queue file and the likely next row's topic file already in hand instead
@@ -85,7 +85,9 @@ async function attachedFiles($: EngineInterface, named: string | undefined) {
   const open = await openQueues($)
   const picked = pickQueues(open, named)
   if (picked.length === 0) return undefined
-  const queueFiles = picked.map(q => block(`${q.dir}/queue-${q.name}.md`, q.text))
+  // An older queue file's User tests section is left out (SKILL.md, User
+  // tests): the session reads the tests only when it needs them.
+  const queueFiles = picked.map(q => block(`${q.dir}/queue-${q.name}.md`, withoutUserTests(q.text)))
   const plural = picked.length > 1 ? 'files' : 'file'
   // A queue past its size limit (SKILL.md, Files): said once, before the files.
   const over = picked.flatMap(q => {

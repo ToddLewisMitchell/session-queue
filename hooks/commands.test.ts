@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 import { addPaused, oneQueue, pausedWhy, removeRow, SETTINGS, setLine, withPausedClaims } from './commands'
-import { activeQueues, afterIds, afterOthers, isUnbuilt, nextRow, oversize, parseQueue, pausedOf, userTests, utf8Bytes, waitProblems } from './queues'
+import { activeQueues, afterIds, afterOthers, isUnbuilt, nextRow, oversize, parseQueue, pausedOf, userTests, userTestsPath, utf8Bytes, waitProblems, withoutUserTests } from './queues'
 
 // A fake queues/ folder the commands read and write, and the status lines and
 // commands the plugin registers.
@@ -687,6 +687,27 @@ test('userTests reads the unticked lines of the User tests section only', () => 
   ].join('\n')
   expect(userTests(text)).toEqual(['1 (First): open the report in Word for Windows; details in `d/one.md`', '2 (Second): check the ribbon'])
   expect(userTests('- [ ] no section')).toEqual([])
+  // A user-tests file: every unticked line counts, with no heading needed.
+  expect(userTests('# User tests: demo\n\n- [ ] 3 (Third): try it\n- [x] 4 (Four): passed\n', false)).toEqual(['3 (Third): try it'])
+})
+
+test('/queue lists the open user tests from the user-tests file, then an older section', async ($, on) => {
+  fakeFolder(on, {
+    'queue-demo.md': `${QUEUE}\n## User tests\n- [ ] 1 (First): try it by hand\n`,
+    'user-tests.md': '# User tests: demo\n\n- [ ] 2 (Second): check the ribbon\n',
+  })
+  const { text } = await run($, 'queue')
+  expect(text).toContain('User tests to run (2):\n  - 2 (Second): check the ribbon\n  - 1 (First): try it by hand')
+})
+
+test('withoutUserTests drops the User tests section only', () => {
+  expect(withoutUserTests('# Q\n\n| 1 |\n\n## User tests\n- [ ] 1 (First): try it\n\n## History\n- x\n')).toBe('# Q\n\n| 1 |\n\n## History\n- x\n')
+  expect(withoutUserTests('# Q\n\n## User tests\n- [ ] 1 (First): try it\n')).toBe('# Q\n\n')
+  expect(withoutUserTests('# Q\n')).toBe('# Q\n')
+})
+
+test('the user-tests file sits in the queue\'s own folder', () => {
+  expect(userTestsPath('demo')).toBe('demo/user-tests.md')
 })
 
 test('/queue lists the open user tests', async ($, on) => {

@@ -23,7 +23,7 @@ import {
   runnableQueues,
   oversize,
   queueNames,
-  userTests,
+  queueUserTests,
   waitProblems,
   waitState,
   withoutPaused,
@@ -352,7 +352,7 @@ export function view(q: Queue, waitsFor?: Queue, aside = false, queues: readonly
       lines.push(`  ${r.id}  ${r.session}: ${r.status}${held.length > 0 ? `; waits for ${list(held)}` : ''}`)
     }
   for (const p of waitProblems(q, queues, names)) lines.push(p)
-  const tests = userTests(q.text)
+  const tests = queueUserTests(q)
   if (tests.length > 0) lines.push(`User tests to run (${tests.length}):`, ...tests.map(t => `  - ${t}`))
   const over = oversize(q.text)
   if (over) lines.push(`Queue file is ${over}: roll it over, or shorten its DONE outcomes and Session cells`)

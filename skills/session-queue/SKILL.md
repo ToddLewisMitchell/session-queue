@@ -13,6 +13,7 @@ Long projects are split into **sessions**, each sized to fit one conversation. A
 queues/                           always this name, at the project root (the plugin looks only here)
   queue-<name>.md                 queue file: goal, project rules, session table
   <name>/<topic>.md               one topic file per session or to-do
+  <name>/user-tests.md            open tests the user runs by hand (see User tests)
 ```
 
 - **Queue file: short** (≤ about 500 lines and 12 KB), because every session reads it all. Only what `templates/queue.md` holds. A Session cell is a short title (with its markers, such as **Branch**), and a DONE outcome about 20 words at most; details go in the topic file. The hooks module's `/queue` and `next-session` warn past either limit.
@@ -62,7 +63,7 @@ The queue's **Notify** line is `on` or `off`; missing means **off**. When it's o
 
 ## User tests
 A test only the user can run (on their hardware, in another app) comes one of two ways:
-- **After the commit:** the work is finished, and the test checks it. The session commits as usual, its DONE outcome ends `user test pending`, and it adds a line to the queue file's `## User tests` section (after the ordering notes; add the section if missing): `- [ ] <id> (<short name>): <what to test>; details in <topic file>`. Setup steps and what to look for go in the topic file. On the user's pass, delete the line and make the row's `user test pending` into `user test passed <date>`. A failure becomes a task (workflow 2): delete the line, and the row's outcome ends `user test failed <date>; see <new id>`.
+- **After the commit:** the work is finished, and the test checks it. The session commits as usual, its DONE outcome ends `user test pending`, and it adds a line to `<name>/user-tests.md` (titled `# User tests: <name>` when new): `- [ ] <id> (<short name>): <what to test>; details in <topic file>`. Setup steps and what to look for go in the topic file. Keep tests out of the queue file, which every session reads; open the user-tests file only to add, record, or list one. A queue file still holding a `## User tests` section: move its lines there at your next edit to the queue file. On the user's pass, delete the line and make the row's `user test pending` into `user test passed <date>`. A failure becomes a task (workflow 2): delete the line, and the row's outcome ends `user test failed <date>; see <new id>`.
 - **Before it can finish:** the session needs the results to go on (such as rounds of builds the user tries). Its stage becomes `waiting for user test` (notify if on), with what's awaited in its session notes. The claim holds, so auto-advance stops. When the results come, it goes back to `building`.
 
 ## Parallels
@@ -125,8 +126,8 @@ When a conversation changes something a running session needs (a task folded in;
    - the Checks pass, or fail only as the recorded baseline did (give the counts);
    - the code review named in the Checks (e.g. `/code-review`) has run on the diff, with findings applied or explained. Reading the diff yourself doesn't count. If it can't run here, say so in the commit proposal and ask whether to commit without it;
    - session notes are in the topic file;
-   - a test only the user can run has its `## User tests` line (see **User tests**);
-   - ordering notes under the table (above any `##` heading, so never a `## User tests` line): delete each sentence that names rows, all of them `DONE` or `DROPPED` now; leave one that names an open row, or none;
+   - a test only the user can run has its line in the user-tests file (see **User tests**);
+   - ordering notes under the table (above any `##` heading): delete each sentence that names rows, all of them `DONE` or `DROPPED` now; leave one that names an open row, or none;
    - the one-line handoff, saying DONE, is written (Principle 7);
    - the row says `IN PROGRESS <date> (waiting for approval; <session>)`, and a commit message is proposed (notify if on). With **Auto-commit** `on` and nothing to stop for, skip both and commit now.
 
@@ -144,7 +145,7 @@ When a conversation changes something a running session needs (a task folded in;
 
 ### 5. Close, roll over, or re-open
 When the goal is met, the work moves to another goal, or the queue file passes about 500 lines or 12 KB:
-1. mark it closed: a line `Closed <date>, a record only.` under the title, in place of any `Re-opened` line, which moves to `## History` (see **Re-opening**). Prune the ordering notes as at a session's end. With a **Base** line, propose merging the base into main (`--no-ff`, the Checks rerun) and wait for approval, unless a successor keeps working on the base. List any open `## User tests` lines and ask whether they move to the successor (★; risk: low) or stay as a record (risk: medium, since no open queue shows them); with no successor, they stay;
+1. mark it closed: a line `Closed <date>, a record only.` under the title, in place of any `Re-opened` line, which moves to `## History` (see **Re-opening**). Prune the ordering notes as at a session's end. With a **Base** line, propose merging the base into main (`--no-ff`, the Checks rerun) and wait for approval, unless a successor keeps working on the base. List any open lines in its user-tests file and ask whether they move to the successor's (★; risk: low) or stay as a record (risk: medium, since no open queue shows them); with no successor, they stay;
 2. start a successor with the open rows (workflow 1, as a roll-over);
 3. point the memory at the new file (only this queue's entry, if there are two).
 
@@ -156,4 +157,4 @@ A queue waiting for the closed one: on a roll-over, point its `Waits for` line a
 3. It's active now: offer to pause the queue the user was in, as workflow 3, step 1's **Switching queues** (its claim set aside first), and point the memory at it (only this queue's entry, if there are two). A queue whose `Waits for` line names this one would wait again: offer ★ delete that line, so it stays active (Risk: low), or keep it waiting (Risk: medium if a session runs in it).
 
 ### 6. Show the queue
-For "where's the queue?" or similar. Read only the queue file, `git worktree list`, and `ListAgents` (if the host has it); change nothing. Show each open row (id, title, status), what `next-session` would run next and on which model, any `PAUSED` reasons, the open user tests, and any `IN PROGRESS` claim whose named session isn't in `ListAgents` (possibly stale; without messaging, say you can't tell). With two open queues, show the one the user named, else each active one, then any paused one (its why) and any waiting one (what it waits for).
+For "where's the queue?" or similar. Read only the queue file, its user-tests file, `git worktree list`, and `ListAgents` (if the host has it); change nothing. Show each open row (id, title, status), what `next-session` would run next and on which model, any `PAUSED` reasons, the open user tests, and any `IN PROGRESS` claim whose named session isn't in `ListAgents` (possibly stale; without messaging, say you can't tell). With two open queues, show the one the user named, else each active one, then any paused one (its why) and any waiting one (what it waits for).

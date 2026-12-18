@@ -121,6 +121,10 @@ export type Queue = {
   // next-session (`context.ts`) and the slash commands (`commands.ts`).
   dir: string
   text: string
+  // The queue's user-tests file (`<name>/user-tests.md`, `userTestsPath`),
+  // when it has one: kept out of the queue file so a session doesn't load
+  // the tests with it (SKILL.md, User tests).
+  testsText: string | undefined
   parallels: Parallels
   autoStart: boolean
   autoCommit: boolean
@@ -212,12 +216,13 @@ function waitsOf(text: string) {
   return { waitsFor: m?.[1], waitsForRow: m?.[2] }
 }
 
-export function parseQueue(name: string, dir: string, text: string): Queue {
+export function parseQueue(name: string, dir: string, text: string, testsText?: string): Queue {
   const set = readSetting(text, 'Parallels')
   return {
     name,
     dir,
     text,
+    testsText,
     parallels: set !== undefined && PARALLELS.includes(set) ? (set as Parallels) : 'off',
     autoStart: readSetting(text, 'Auto-start') === 'on',
     autoCommit: readSetting(text, 'Auto-commit') === 'on',
@@ -257,7 +262,10 @@ export async function openQueues($: EngineInterface) {
       continue
     }
     if (CLOSED.test(text)) continue
-    queues.push(parseQueue(m[1] ?? '', dir, text))
+    const name = m[1] ?? ''
+    // Missing for a queue with no open test, or one from before the file.
+    const tests = await $.fs.read(`${dir}/${userTestsPath(name)}`).catch(() => undefined)
+    queues.push(parseQueue(name, dir, text, typeof tests === 'string' ? tests : undefined))
   }
   return queues
 }
@@ -314,19 +322,43 @@ export function activeQueues(queues: Queue[]) {
 export const pickQueues = (queues: Queue[], named: string | undefined) =>
   named === undefined ? activeQueues(queues) : queues.filter(q => sameName(q.name, named))
 
-// The tests the user still has to run by hand (SKILL.md, Status): each
-// unticked `- [ ] <id> (<name>): <what to test>; ...` line of the queue
-// file's `## User tests` section, without its box. Empty with no section.
-export function userTests(text: string): string[] {
-  const head = /^##[ \t]+User tests[ \t]*\r?$/im.exec(text)
-  if (!head) return []
-  const rest = text.slice(head.index + head[0].length)
-  const section = rest.slice(0, /^## /m.exec(rest)?.index ?? rest.length)
-  return section
+// The user-tests file of queue `name`, relative to the queue folder: in the
+// queue's own topic folder, so the queue file (read by every session) stays
+// free of the tests (SKILL.md, User tests).
+export const userTestsPath = (name: string) => `${name}/user-tests.md`
+
+// The tests the user still has to run by hand (SKILL.md, User tests): each
+// unticked `- [ ] <id> (<name>): <what to test>; ...` line, without its box.
+// `text` is a user-tests file, whose every line counts, or, with `section`, a
+// queue file from before that file, whose `## User tests` section only counts.
+export function userTests(text: string, section = true): string[] {
+  let body = text
+  if (section) {
+    const head = /^##[ \t]+User tests[ \t]*\r?$/im.exec(text)
+    if (!head) return []
+    const rest = text.slice(head.index + head[0].length)
+    body = rest.slice(0, /^## /m.exec(rest)?.index ?? rest.length)
+  }
+  return body
     .split('\n')
     .map(l => /^[ \t]*[-*][ \t]+\[ \][ \t]+(.*?)[ \t\r]*$/.exec(l)?.[1])
     .filter((t): t is string => !!t)
 }
+
+// `text` without its `## User tests` section (heading through the next `## `
+// heading or the end), for the queue file attached at next-session
+// (context.ts): an older queue's tests stay out of context there too.
+export function withoutUserTests(text: string): string {
+  const head = /^##[ \t]+User tests[ \t]*\r?$/im.exec(text)
+  if (!head) return text
+  const rest = text.slice(head.index + head[0].length)
+  const next = /^## /m.exec(rest)
+  return text.slice(0, head.index) + (next ? rest.slice(next.index) : '')
+}
+
+// A queue's open user tests: its user-tests file's, then any an older queue
+// file still holds in its own section.
+export const queueUserTests = (q: Queue) => [...(q.testsText === undefined ? [] : userTests(q.testsText, false)), ...userTests(q.text)]
 
 // --- Size ---------------------------------------------------------------------
 

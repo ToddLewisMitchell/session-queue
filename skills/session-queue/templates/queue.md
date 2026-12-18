@@ -49,9 +49,6 @@ For a parallel session in a git worktree:
 
 <Ordering notes, e.g. "2 and 4 don't depend on each other. 5 comes last.">
 
-<## User tests (only while a test the user runs by hand is open; see the skill's User tests section)
-- [ ] <id> (<short name>): <what to test>; details in `<name>/<topic>.md`>
-
 <## History (only once the queue has been closed and re-opened; oldest first)
 - <date>: closed (<why>)
 - <date>: re-opened (<why>)>

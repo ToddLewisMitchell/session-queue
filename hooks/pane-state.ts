@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import type { PaneQueue } from '../types'
-import { activeQueues, isOpen, nextRowOf, rows, userTests, type Queue } from './queues'
+import { activeQueues, isOpen, nextRowOf, queueUserTests, rows, type Queue } from './queues'
 
 // What the queue pane (pane.tsx) draws, kept in `$.state`: written by `refresh`
 // in status.ts, read by the pane. A file of its own so status.ts and pane.tsx
@@ -25,7 +25,7 @@ export function paneQueues(open: Queue[]): PaneQueue[] {
       rows: all
         .filter(isOpen)
         .map(r => ({ id: r.id, session: r.session, status: r.status, isNext: r === next, isRunning: /^IN PROGRESS\b/i.test(r.status) })),
-      userTests: userTests(q.text),
+      userTests: queueUserTests(q),
     }
   })
 }
