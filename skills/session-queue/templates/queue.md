@@ -43,7 +43,7 @@ For a parallel session in a git worktree:
 
 | # | Session | Topic file | Status | Model |
 |---|---|---|---|---|
-| 1 | <What it does, in a few words>. **Starts with its discussion** | `<name>/<topic>.md` | TODO | <model> |
+| 1 | <What it does, in about 12 words at most>. **Starts with its discussion** | `<name>/<topic>.md` | TODO | <model> |
 | 2 | <What it does, in a few words> | `<name>/<topic>.md` | TODO | <model> |
 | 3 | <What it does>. **Branch** (risky: <why>) | `<name>/<topic>.md` | TODO (after 1) | <model> |
 

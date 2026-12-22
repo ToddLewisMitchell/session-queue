@@ -4,7 +4,7 @@ Read this when the user starts a queue, or when workflow 5 rolls one over. Secti
 
 Where the host has a multiple-choice tool (e.g. `AskUserQuestion`), use it for each choice below: the ★ option first, labelled "(Recommended)", with its risk line in the description.
 
-**On a roll-over,** ask only step 2, and carry over the rest (a `Waits for` line too) unless the user changes it.
+**On a roll-over,** ask only step 2, and carry over the rest (a `Waits for` line too) unless the user changes it. Each setting line keeps its original `chosen <date>` and gets one `carried over <today>`, in place of any older one, naming no earlier queues.
 
 **With a queue already open,** the new one copies the settings of the queue it waits for (else the one the user named, or the only open one; with two that differ, ask which) and asks only step 2 and how it runs beside it (step 1). The folder's git status, Branching, Base, Parallels, Auto-start, Auto-commit, Clear, Notify, Checks, and Worktree setup carry over with today's date. List them in one line, and say the user can change any one now or later (`/queue-<setting>`, or by asking).
 
