@@ -6,7 +6,7 @@
 export type PaneRow = { id: string; session: string; status: string; isNext: boolean; isRunning: boolean }
 // One active queue: its name, its open rows in table order, and the tests the
 // user still has to run by hand (its `## User tests` section's unticked lines).
-export type PaneQueue = { name: string; rows: PaneRow[]; userTests: string[] }
+export type PaneQueue = { name: string; rows: PaneRow[]; userTests: string[]; userTestFiles: string }
 
 // One active queue's settings lines, as the footer and the pane show them.
 export type QueueSettings = {

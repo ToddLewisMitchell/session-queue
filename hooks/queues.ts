@@ -360,6 +360,26 @@ export function withoutUserTests(text: string): string {
 // file still holds in its own section.
 export const queueUserTests = (q: Queue) => [...(q.testsText === undefined ? [] : userTests(q.testsText, false)), ...userTests(q.text)]
 
+// A user test as `/queue` and the pane list it: `<ids> (<short name>)`, up to
+// the first `):`, since the full lines ran to 9 KB in a real queue. A line
+// without that form is cut, as is a very long name.
+const LABEL_MAX = 80
+export function userTestLabel(test: string) {
+  const label = /^[^()]*\(.*?\)(?=:)/.exec(test)?.[0] ?? test
+  const chars = [...label]
+  return chars.length > LABEL_MAX ? `${chars.slice(0, LABEL_MAX - 1).join('').trimEnd()}…` : label
+}
+
+// The files that hold a queue's open user tests in full, which `/queue` and
+// the pane name once beside the short list.
+export const userTestFiles = (q: Queue) =>
+  [
+    q.testsText !== undefined && userTests(q.testsText, false).length > 0 ? `${q.dir}/${userTestsPath(q.name)}` : undefined,
+    userTests(q.text).length > 0 ? `${q.dir}/queue-${q.name}.md` : undefined,
+  ]
+    .filter(Boolean)
+    .join(' and ')
+
 // --- Size ---------------------------------------------------------------------
 
 // SKILL.md keeps an open queue file under about 500 lines and 12 KB (about
@@ -424,16 +444,26 @@ const FINISHED = /^(?:DONE|DROPPED)\b/i
 const HELD = /^TODO\s*\((?:placement not decided|folded into)/i
 const RUNNABLE = /^(?:TODO|PAUSED)\b/i
 
+// `TODO (last)`, with or without a note in the parentheses: `(last; ...)`,
+// `(last: ...)`, or `(last, ...)`.
+const LAST = /^TODO\s*\(\s*last\s*[);:,]/i
+
 // What a `TODO (after X)` status names: everything after "after", up to a
-// `;`, the word "before", or the closing parenthesis.
-const afterPart = (status: string) => /^TODO\s*\(after\b([^);]*?)(?:\bbefore\b|[;)])/i.exec(status)?.[1]
+// `;`, the word "before", or the closing parenthesis. The "after" may follow
+// "last", as in `TODO (last; after X)`.
+const afterPart = (status: string) => /^TODO\s*\(\s*(?:last\s*[;:,]\s*)?after\b([^);]*?)(?:\bbefore\b|[;)])/i.exec(status)?.[1]
 
 // A row of another queue named in it: `queue-<name> <id>` (`.md` and backticks
 // allowed), as in `TODO (after R7 and queue-cross-platform X7)` (topic
 // scripdex-findings/cross-queue-deps.md, 2026-12-11). The id has a digit, as
 // every row id does in practice (`1`, `2b`, `R3`), so a word such as "and"
-// after a queue's name isn't taken for one.
-const OTHER_ROW = /(?<![\w-])`?queue-([^`\s]+?)(?:\.md)?`?[ \t]+(?:row[ \t]+)?`?((?=[\w.-]*\d)[\w-]+(?:\.[\w-]+)*)`?/gi
+// after a queue's name isn't taken for one. The other order, `<id> of
+// queue-<name>`, is read too, since it turned up in real queues (topic
+// scripdex-findings-2/waits-and-test-list.md, 2026-12-22); the skill documents
+// only the first, which wins where a row id follows the queue's name (`after
+// phase 2 of queue-a X7` names X7).
+const OTHER_ROW =
+  /(?<![\w.-])`?(?<idOf>(?=[\w.-]*\d)[\w-]+(?:\.[\w-]+)*)`?[ \t]+of[ \t]+`?queue-(?<ofQueue>[^`\s]+?)(?:\.md)?`?(?=[.,:]?(?:\s|$))(?![ \t]+(?:row[ \t]+)?`?(?=[\w.-]*\d)[\w-])|(?<![\w-])`?queue-(?<queue>[^`\s]+?)(?:\.md)?`?[ \t]+(?:row[ \t]+)?`?(?<id>(?=[\w.-]*\d)[\w-]+(?:\.[\w-]+)*)`?/gi
 
 // A wait on a row of another queue.
 export type RowWait = { queue: string; id: string }
@@ -449,7 +479,7 @@ export function afterIds(status: string) {
 // The rows of other queues a `TODO (after X)` status names.
 export function afterOthers(status: string): RowWait[] {
   const after = afterPart(status)
-  return after === undefined ? [] : [...after.matchAll(OTHER_ROW)].map(m => ({ queue: m[1]!, id: m[2]! }))
+  return after === undefined ? [] : [...after.matchAll(OTHER_ROW)].map(({ groups: g }) => ({ queue: (g!.ofQueue ?? g!.queue)!, id: (g!.idOf ?? g!.id)! }))
 }
 
 // Where a wait on another queue's row stands: `open` (it holds: the queue is
@@ -496,7 +526,8 @@ export const isOpen = (r: Row) => !FINISHED.test(r.status)
 // (every row id named after "after", up to a `;`, the word "before" or the
 // closing parenthesis, counts; a row of another queue in `queues` too, while
 // it isn't DONE or DROPPED), and isn't `last` while
-// another row is open. Held and folded rows don't count as open here, since
+// another row is open (of two `last` rows, the first in the table runs first; a row
+// ordered after the last one doesn't hold it). Held and folded rows don't count as open here, since
 // they don't run as they stand. Picking exactly is the skill's judgment
 // (claims, a PAUSED blocker), so this only guesses.
 export const nextRow = (text: string, queues: readonly Queue[] = []) => nextRowOf(rows(text), queues)
@@ -504,12 +535,21 @@ export const nextRow = (text: string, queues: readonly Queue[] = []) => nextRowO
 // The same, from rows already parsed: the row returned is one of `all`, so a
 // caller can tell it by identity even when two rows share an id.
 export function nextRowOf(all: Row[], queues: readonly Queue[] = []): Row | undefined {
-  const open = new Set(all.filter(r => isOpen(r) && !HELD.test(r.status)).map(r => r.id))
+  const live = all.filter(r => isOpen(r) && !HELD.test(r.status))
+  const open = new Set(live.map(r => r.id))
   return all.find(r => {
     if (!RUNNABLE.test(r.status) || HELD.test(r.status)) return false
     if (afterIds(r.status).some(id => id !== r.id && open.has(id))) return false
     if (afterOthers(r.status).some(w => holding(queues, w))) return false
-    if (/^TODO\s*\(last\)/i.test(r.status) && [...open].some(id => id !== r.id)) return false
+    if (LAST.test(r.status)) {
+      // The rows ordered after this one, directly or through another row.
+      const later = new Set([r.id])
+      for (let n = 0; n !== later.size; ) {
+        n = later.size
+        for (const o of live) if (afterIds(o.status).some(id => later.has(id))) later.add(o.id)
+      }
+      if (live.some(o => !LAST.test(o.status) && !later.has(o.id))) return false
+    }
     return true
   })
 }

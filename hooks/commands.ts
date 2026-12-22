@@ -24,6 +24,8 @@ import {
   oversize,
   queueNames,
   queueUserTests,
+  userTestFiles,
+  userTestLabel,
   waitProblems,
   waitState,
   withoutPaused,
@@ -353,7 +355,7 @@ export function view(q: Queue, waitsFor?: Queue, aside = false, queues: readonly
     }
   for (const p of waitProblems(q, queues, names)) lines.push(p)
   const tests = queueUserTests(q)
-  if (tests.length > 0) lines.push(`User tests to run (${tests.length}):`, ...tests.map(t => `  - ${t}`))
+  if (tests.length > 0) lines.push(`User tests to run (${tests.length}), in full in ${userTestFiles(q)}:`, ...tests.map(t => `  - ${userTestLabel(t)}`))
   const over = oversize(q.text)
   if (over) lines.push(`Queue file is ${over}: roll it over, or shorten its DONE outcomes and Session cells`)
   return lines.join('\n')

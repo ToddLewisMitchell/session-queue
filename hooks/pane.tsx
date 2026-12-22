@@ -74,7 +74,8 @@ export function pane(on: On) {
                 <Text dimColor>    {r.status}</Text>
               </Box>
             ))}
-            {q.userTests.length > 0 && <Text bold>User tests to run</Text>}
+            {q.userTests.length > 0 && <Text bold>User tests to run ({q.userTests.length})</Text>}
+            {q.userTests.length > 0 && <Text dimColor>  in full in {q.userTestFiles}</Text>}
             {q.userTests.map(t => (
               <Text dimColor>  - {t}</Text>
             ))}

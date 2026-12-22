@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 import { addPaused, oneQueue, pausedWhy, removeRow, SETTINGS, setLine, withPausedClaims } from './commands'
-import { activeQueues, afterIds, afterOthers, isUnbuilt, nextRow, oversize, parseQueue, pausedOf, userTests, userTestsPath, utf8Bytes, waitProblems, withoutUserTests } from './queues'
+import { activeQueues, afterIds, afterOthers, isUnbuilt, nextRow, oversize, parseQueue, pausedOf, userTestLabel, userTests, userTestsPath, utf8Bytes, waitProblems, withoutUserTests } from './queues'
 
 // A fake queues/ folder the commands read and write, and the status lines and
 // commands the plugin registers.
@@ -312,6 +312,49 @@ test("nextRow waits for another queue's row until it's DONE or DROPPED", () => {
   // A closed or unknown queue, or an unknown row, holds nothing.
   expect(nextRow(MINE, [])?.id).toBe('1')
   expect(nextRow(MINE.replace('x7', 'X9'), [OTHER('TODO')])?.id).toBe('1')
+})
+
+test('an after status reads `<id> of queue-<name>` too', () => {
+  const real = 'TODO (after R7 and X7 of queue-cross-platform.md: validators install the app and test on Word for Mac)'
+  expect(afterOthers(real)).toEqual([{ queue: 'cross-platform', id: 'X7' }])
+  expect(afterIds(real)).toContain('R7')
+  expect(afterIds(real)).not.toContain('X7')
+  expect(afterOthers('TODO (last; after W11 of queue-word-add-in.md)')).toEqual([{ queue: 'word-add-in', id: 'W11' }])
+  expect(afterOthers('TODO (after `3` of `queue-v1.2.md`, queue-b 9)')).toEqual([{ queue: 'v1.2', id: '3' }, { queue: 'b', id: '9' }])
+  expect(afterOthers('TODO (after the rest of queue-a)')).toEqual([])
+  // A row id after the queue's name wins.
+  expect(afterOthers('TODO (after phase 2 of queue-a X7)')).toEqual([{ queue: 'a', id: 'X7' }])
+  expect(afterOthers('TODO (after phase 2 of `queue-a.md` row X7)')).toEqual([{ queue: 'a', id: 'X7' }])
+  const mine = MINE.replace('queue-other x7', 'x7 of queue-other.md')
+  expect(nextRow(mine, [OTHER('TODO')])?.id).toBe('2')
+  expect(nextRow(mine, [OTHER('**DONE 2026-12-11** (committed a)')])?.id).toBe('1')
+  const q = parseQueue('mine', 'queues', mine.replace('x7 of', 'X9 of'))
+  expect(nextRow(q.text, [OTHER('TODO')])?.id).toBe('1')
+  expect(waitProblems(q, [q, OTHER('TODO')])).toEqual(["Row 1 waits for row X9 of queue other, which has no such row, so it doesn't wait"])
+})
+
+test('a last row with a note waits like (last), and for the row after it', () => {
+  const t = (status: string, two = 'TODO') => table([`| 1 | One | \`m/1.md\` | ${status} | |`, `| 2 | Two | \`m/2.md\` | ${two} | |`])
+  for (const status of ['TODO (last)', 'TODO (last: post-release, user 2026-12-10)', 'TODO (last; after X7 of queue-other.md)', 'TODO (last, by the user)']) {
+    expect(nextRow(t(status))?.id).toBe('2')
+    expect(nextRow(t(status, 'DONE 2026-12-11'))?.id).toBe('1')
+  }
+  expect(nextRow(t('TODO (last; after X7 of queue-other.md)', 'DONE 2026-12-11'), [OTHER('TODO')])).toBeUndefined()
+  // Only the word itself.
+  expect(nextRow(t('TODO (lasting fix)'))?.id).toBe('1')
+  // A row ordered after the last one, directly or not, doesn't hold it.
+  const chain = t('TODO (last: x)', 'TODO (after 1)') + '| 3 | Three | `m/3.md` | TODO (after 2) | |\n'
+  expect(nextRow(chain)?.id).toBe('1')
+  expect(nextRow(`${chain}| 4 | Four | \`m/4.md\` | TODO | |\n`)?.id).toBe('4')
+  // Two last rows don't hold each other.
+  expect(nextRow(t('TODO (last: post-release)', 'TODO (last)'))?.id).toBe('1')
+})
+
+test('userTestLabel keeps the ids and the short name', () => {
+  expect(userTestLabel("D16, D2 (1. opening the copy): the pane opens at once, and an unsaved file isn't listed twice; details in [a](../a.md)")).toBe('D16, D2 (1. opening the copy)')
+  expect(userTestLabel('D1 (export (CSV)): try it')).toBe('D1 (export (CSV))')
+  expect(userTestLabel('check the ribbon')).toBe('check the ribbon')
+  expect(userTestLabel('x'.repeat(81))).toBe(`${'x'.repeat(79)}…`)
 })
 
 test("a queue waiting for a row is active once that row is DONE", () => {
@@ -697,7 +740,7 @@ test('/queue lists the open user tests from the user-tests file, then an older s
     'user-tests.md': '# User tests: demo\n\n- [ ] 2 (Second): check the ribbon\n',
   })
   const { text } = await run($, 'queue')
-  expect(text).toContain('User tests to run (2):\n  - 2 (Second): check the ribbon\n  - 1 (First): try it by hand')
+  expect(text).toContain('User tests to run (2), in full in queues/demo/user-tests.md and queues/queue-demo.md:\n  - 2 (Second)\n  - 1 (First)')
 })
 
 test('withoutUserTests drops the User tests section only', () => {
@@ -713,7 +756,8 @@ test('the user-tests file sits in the queue\'s own folder', () => {
 test('/queue lists the open user tests', async ($, on) => {
   fakeFolder(on, { 'queue-demo.md': `${QUEUE}\n## User tests\n- [ ] 1 (First): try it by hand\n` })
   const { text } = await run($, 'queue')
-  expect(text).toContain('User tests to run (1):\n  - 1 (First): try it by hand')
+  expect(text).toContain('User tests to run (1), in full in queues/queue-demo.md:\n  - 1 (First)')
+  expect(text).not.toContain('try it by hand')
   expect(text).not.toContain('Queue file is')
 })
 
