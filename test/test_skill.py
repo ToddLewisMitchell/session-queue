@@ -21,7 +21,7 @@ Multi-turn scenarios continue the same conversation with --resume, to
 cover what happens after the user answers (approve, decide, stop, ...).
 
 Usage:
-    python3 test/test_skill.py                  # everything (~$8 with a haiku judge; --dry estimates)
+    python3 test/test_skill.py                  # everything (~$11 with a haiku judge; --dry estimates)
     python3 test/test_skill.py resume skip      # by name
     python3 test/test_skill.py --list           # names and descriptions
     python3 test/test_skill.py --changed [REF]  # only scenarios covering skill

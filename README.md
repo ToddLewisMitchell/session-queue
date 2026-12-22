@@ -32,7 +32,7 @@ The settings in the prompt footer, the automatic `/clear` before `next-session`,
 | `/queue-remove <id>` | Deletes a row and its topic file (see below). To keep a record instead, use "Drop" below |
 | `/queue-resume [name]` | Takes a paused queue back, so it's active again |
 | "Drop <task> from the queue" | Marks it dropped and keeps it on record |
-| "Close the queue" | Closes it as a record and starts a successor with the open rows |
+| "Close the queue" | Closes it as a record and starts a successor with the open rows, if any |
 | "Re-open the <name> queue" | Replaces its Closed line with one Re-opened line, moves the older history to a list at the end of the file, and offers to pause the queue you were in |
 | "Start a queue to run after this one" / "Move <task> to it" | Writes a second queue with the same settings, asking only its goal and name; it waits until the first one closes, so `next-session` keeps running the first without asking which |
 
@@ -71,7 +71,7 @@ A Claude Code plugin for running a long project as a **queue of sessions**, kept
 - **A fresh context for every session.** Typing `next-session` in a conversation that's already been used clears it first (`/clear`), then runs `next-session` in the empty one. It won't clear while a background session is still running there. Turn it off per queue with the Clear setting.
 - **A quicker start.** `next-session` arrives with the skill's instructions, the queue file, and the next session's topic file already attached, so Claude doesn't spend tool calls loading or reading them.
 - **Settings and status without a model turn.** `/queue` shows the open sessions, what `next-session` runs next, and the settings. `/queue-parallels`, `/queue-autostart`, `/queue-autocommit`, `/queue-autoclear`, `/queue-autoadvance`, and `/queue-notify` change one setting in the queue file (for example `/queue-parallels auto`). `/queue-remove <id>` deletes a row from the session table and its topic file (kept if another row names it; a running row is refused). With two to four active queues, a settings command, `/queue-remove`, `/queue-pause`, or `/queue-resume` typed without a queue name lists them in a dialog to pick from (`/queue` shows them all). With more queues, or with no one to ask (a `-p` run), the reply lists them: add the name. `/queue-pane` opens the same list in a pane beside the chat that updates after every turn, with the running session marked ● and the next one ▶ (the settings stay under the prompt). `next-session` works in any case (`Next-session` too).
-- **One queue at a time, or several.** An open queue is active unless it waits for another (`Waits for queue-<name>.md`, or one of its rows: `Waits for queue-<name>.md <id>`; a single session can wait the same way, as in `TODO (after R7 and queue-docs D3)`, and a wait naming a queue or row that doesn't exist is reported, since it may be a typo) or is paused (`Paused <date>: <why>.` under its title). Unnamed, `next-session` and the commands go to the active queue. To switch, run `next-session <name>`: it resumes that queue if it was paused, and offers to pause the one you left. A session there that hadn't started building is paused with it, so it isn't named as running every session; one that's building, or still open in another conversation, is offered to pause instead. `/queue-pause` and `/queue-resume` do the same by hand, and `/queue` lists a paused queue after the active ones, with its reason. With every queue paused, they all count as active again. Keeping two active at once is fine for unrelated work, but then each unnamed command asks which.
+- **One queue at a time, or several.** An open queue is active unless it waits for another (`Waits for queue-<name>.md`, or one of its rows: `Waits for queue-<name>.md <id>`; a single session can wait the same way, as in `TODO (after R7 and queue-docs D3)`, and a wait naming a queue or row that doesn't exist is reported, since it may be a typo) or is paused (`Paused <date>: <why>.` under its title). Unnamed, `next-session` and the commands go to the active queue. To switch, run `next-session <name>`: it resumes that queue if it was paused, and offers to pause the one you left (or to close it, if it has no open sessions). A session there that hadn't started building is paused with it, so it isn't named as running every session; one that's building, or still open in another conversation, is offered to pause instead. `/queue-pause` and `/queue-resume` do the same by hand, and `/queue` lists a paused queue after the active ones, with its reason. With every queue paused, they all count as active again. Keeping two active at once is fine for unrelated work, but then each unnamed command asks which.
 - **Optional notifications.** Turn them on when the queue starts, and Claude sends a notification when a session stops for your decision or approval. With Remote Control connected, it reaches your phone. `/queue-notify on` or `off` changes it later. Off by default, and never for routine progress. A session that dies from a usage limit or crash can't send one, so silence doesn't mean it's still working.
 
 ## How it keeps token use down
@@ -106,7 +106,7 @@ python3 test/test_skill.py --changed --dry  # scenarios your edits affect, with 
 python3 test/test_skill.py resume skip      # run scenarios by name
 ```
 
-It needs the `claude` CLI on your PATH, and it runs on your own login: the full suite costs about $8. Sandboxes and transcripts go in `test/runs/`, which git ignores.
+It needs the `claude` CLI on your PATH, and it runs on your own login: the full suite costs about $11. Sandboxes and transcripts go in `test/runs/`, which git ignores.
 
 ### Description trigger check
 `test/trigger-eval.json` holds 21 prompts: 11 that should make Claude load the skill and 10 near-misses that shouldn't, such as Celery queues or a conference's "next session". It checks the skill's `description` line after an edit, using `scripts/run_eval.py` from Anthropic's skill-creator skill. Two settings matter, or the scores come out falsely low:
@@ -122,7 +122,7 @@ PYTHONPATH=<skill-creator folder> python3 -m scripts.run_eval \
   --model <model id> --num-workers 1 --runs-per-query 3 --timeout 90 --verbose
 ```
 
-The description scored 20/21 on 2026-11-23. The only miss was "drop queue-remove from the list…", which never says "queue".
+The description scored 20/21 on 2026-12-22. The only miss was "drop queue-remove from the list…", which never says "queue".
 
 ## License
 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/): free to share and adapt with credit, for non-commercial purposes only, under the same license. It may not be sold. See `LICENSE`.
